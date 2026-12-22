@@ -28,7 +28,7 @@ import {
   Webhook,
   XCircle,
 } from 'lucide-react';
-import { authenticatedApiFetch, GOOGLE_OAUTH_CLIENT_ID } from '../../lib/firebase';
+import { authenticatedApiFetch, FIREBASE_AUTH_CALLBACK_URI, GOOGLE_OAUTH_CLIENT_ID } from '../../lib/firebase';
 import {
   createFeeInvoice,
   createRecord,
@@ -1871,7 +1871,7 @@ export const BusinessIntegrationHubView: React.FC<BusinessIntegrationHubViewProp
                       Microsoft Entra ID Callback URI
                     </p>
                     <p className="mt-1 font-mono text-[11px] text-slate-600 break-all dark:text-slate-300">
-                      {serverReadiness?.microsoftRedirectUri || 'https://project-fccf3942-4d41-410a-910.firebaseapp.com/__/auth/handler'}
+                      {serverReadiness?.microsoftRedirectUri || FIREBASE_AUTH_CALLBACK_URI}
                     </p>
                     <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                       Multi-Tenant: {systemSettings?.microsoftMultiTenant !== false ? 'Enabled' : 'Restricted'} · Domains:{' '}

@@ -58,11 +58,7 @@ export function isAllowedSchoolEmail(email: string | null | undefined): boolean 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 const rawNamedDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-const namedDbId =
-  rawNamedDbId ||
-  (firebaseConfig.projectId === 'project-fccf3942-4d41-410a-910'
-    ? 'ai-studio-003f6955-2751-457f-908c-a4e3e042b2e7'
-    : undefined);
+const namedDbId = rawNamedDbId || undefined;
 
 function isFramedRuntime(): boolean {
   try {

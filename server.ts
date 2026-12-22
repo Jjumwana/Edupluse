@@ -34,18 +34,14 @@ const SCHOOL_DOMAIN = 'edupulse.edu';
 let firebaseApiKey = '';
 let firebaseProjectId = '';
 let firestoreDatabaseId = '(default)';
-let oAuthClientId = '531540006222-oj2odia3i99hajbmh6hj4ikplrmitkbj.apps.googleusercontent.com';
+let oAuthClientId = '';
 try {
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(cfgPath)) {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     firebaseApiKey = cfg.apiKey || '';
     firebaseProjectId = cfg.projectId || '';
-    firestoreDatabaseId =
-      cfg.firestoreDatabaseId ||
-      (firebaseProjectId === 'project-fccf3942-4d41-410a-910'
-        ? 'ai-studio-003f6955-2751-457f-908c-a4e3e042b2e7'
-        : '(default)');
+    firestoreDatabaseId = cfg.firestoreDatabaseId || '(default)';
     oAuthClientId = cfg.oAuthClientId || oAuthClientId;
   }
 } catch {
@@ -1518,9 +1514,11 @@ async function startServer() {
     const origin = `${proto}://${host}`;
     res.json({
       ok: true,
-      projectId: firebaseProjectId || 'project-fccf3942-4d41-410a-910',
+      projectId: firebaseProjectId,
       oAuthClientId,
-      microsoftRedirectUri: `https://${firebaseProjectId || 'project-fccf3942-4d41-410a-910'}.firebaseapp.com/__/auth/handler`,
+      microsoftRedirectUri: firebaseProjectId
+        ? `https://${firebaseProjectId}.firebaseapp.com/__/auth/handler`
+        : '',
       alwaysActiveVerifiedSignIn: true,
       legalUrls: {
         home: `${origin}/`,
@@ -1638,7 +1636,7 @@ async function startServer() {
     const hasGemini = Boolean(process.env.GEMINI_API_KEY);
     const hasMaps = Boolean(getMapsApiKey());
     const hasClientId = Boolean(oAuthClientId && oAuthClientId.endsWith('.apps.googleusercontent.com'));
-    const projectIdResolved = firebaseProjectId || 'project-fccf3942-4d41-410a-910';
+    const projectIdResolved = firebaseProjectId;
 
     const checks = [
       ...routeChecks.map((rc) => ({
@@ -9119,7 +9117,9 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         webhookSecretConfigured: Boolean((process.env.WEBHOOK_SIGNING_SECRET || '').trim()),
         sandboxCheckoutReady: true,
         googleWorkspaceOAuthClientId: oAuthClientId,
-        microsoftRedirectUri: `https://${firebaseProjectId || 'project-fccf3942-4d41-410a-910'}.firebaseapp.com/__/auth/handler`,
+        microsoftRedirectUri: firebaseProjectId
+          ? `https://${firebaseProjectId}.firebaseapp.com/__/auth/handler`
+          : '',
         runtimeApiKeysCount: Array.from(businessApiKeyRegistry.values()).filter((k) => k.status === 'ACTIVE').length,
         runtimeCampusesCount: publicCampusDirectory.size,
       });
