@@ -1,0 +1,11 @@
+{
+  "name": "Remix EduPLUSE — INTERSCHOOL WORKSPACE",
+  "description": "Unified digital school management and student innovation ecosystem for Hope Haven School featuring Student, Teacher, and Administrator portals, Gemini AI Studio, SmartAttend QR, StudyFlow, StudentWell, Digital Library, Lab Resources, Innovation Hub, Notice Bot, and Google Workspace.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
