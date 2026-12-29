@@ -1995,7 +1995,7 @@ export const AssessmentStudioView: React.FC<
                     <a
                       href={activeForm.responderUri}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 font-semibold text-teal-600 hover:underline dark:text-teal-400"
                     >
                       <span>Open Form</span>
@@ -2085,7 +2085,7 @@ export const AssessmentStudioView: React.FC<
                   <a
                     href={exportedSheet.url}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 font-bold underline"
                   >
                     <span>Open Google Sheet</span>

@@ -65,9 +65,10 @@ import { cleanAiPlainText } from '../lib/aiFormat';
 import { EDUPULSE_MOTTO } from '../lib/branding';
 import { AiWritingStatus } from './AiWritingStatus';
 import { FormattedAiResponse } from './FormattedAiResponse';
-import { CorporateMemphisCharacterScene } from './MemphisIllustration';
+import { CorporateMemphisCharacterScene, PORTAL_MEMPHIS_FIGURES, PortalMemphisFigure } from './MemphisIllustration';
 import { CreateImageStudioPanel } from './modules/CreateImageStudioPanel';
 import { VideoStudioPlayer } from './modules/VideoStudioPlayer';
+import { InlineVideoPreviewCard, isPreviewableVideoUrl } from './VideoPreviewInline';
 
 interface PortalNoteInspiration {
   tag: string;
@@ -78,28 +79,28 @@ interface PortalNoteInspiration {
 
 const PORTAL_NOTES_ART: Record<UserRole, { src: string; alt: string; studioLabel: string }> = {
   STUDENT: {
-    src: '/src/assets/images/notes_student_alegria_1796921316201.jpg',
-    alt: 'Student crafting structured revision notes in Alegria flat art',
+    src: PORTAL_MEMPHIS_FIGURES.STUDENT.src,
+    alt: PORTAL_MEMPHIS_FIGURES.STUDENT.alt,
     studioLabel: 'Student Study Notes',
   },
   TEACHER: {
-    src: '/src/assets/images/notes_teacher_alegria_1796921315747.jpg',
-    alt: 'Teacher preparing lesson insights and student guidance in Alegria flat art',
+    src: PORTAL_MEMPHIS_FIGURES.TEACHER.src,
+    alt: PORTAL_MEMPHIS_FIGURES.TEACHER.alt,
     studioLabel: 'Educator Lesson Notes',
   },
   ADMINISTRATOR: {
-    src: '/src/assets/images/notes_admin_alegria_1796921315427.jpg',
-    alt: 'Administrator capturing governance strategy and trust memos in Alegria flat art',
+    src: PORTAL_MEMPHIS_FIGURES.ADMINISTRATOR.src,
+    alt: PORTAL_MEMPHIS_FIGURES.ADMINISTRATOR.alt,
     studioLabel: 'Executive Memo Studio',
   },
   MANAGER: {
-    src: '/src/assets/images/notes_admin_alegria_1796921315427.jpg',
-    alt: 'Manager capturing network operations, IT governance, and audit memos in Alegria flat art',
+    src: PORTAL_MEMPHIS_FIGURES.MANAGER.src,
+    alt: PORTAL_MEMPHIS_FIGURES.MANAGER.alt,
     studioLabel: 'Manager Command Notes',
   },
   PARENT: {
-    src: '/src/assets/images/notes_parent_alegria_1796921317347.jpg',
-    alt: 'Parent organizing family study goals and conference reminders in Alegria flat art',
+    src: PORTAL_MEMPHIS_FIGURES.PARENT.src,
+    alt: PORTAL_MEMPHIS_FIGURES.PARENT.alt,
     studioLabel: 'Family Notes Studio',
   },
 };
@@ -269,22 +270,65 @@ interface SmartAssistReply {
   };
 }
 
+const ALLOWED_SVG_TAGS = new Set([
+  'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'defs', 'lineargradient', 'radialgradient', 'stop', 'marker',
+  'clippath', 'title', 'desc',
+]);
+
+const ALLOWED_SVG_ATTRS = new Set([
+  'xmlns', 'viewbox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
+  'r', 'rx', 'ry', 'd', 'points', 'fill', 'fill-opacity', 'stroke', 'stroke-width',
+  'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'opacity',
+  'transform', 'text-anchor', 'dominant-baseline', 'font-family', 'font-size', 'font-weight',
+  'dx', 'dy', 'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'id', 'class',
+  'markerwidth', 'markerheight', 'refx', 'refy', 'orient', 'preserveaspectratio',
+]);
+
 function sanitizeDiagramSvg(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed.toLowerCase().includes('<svg')) return '';
-  let clean = trimmed
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<object[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed[\s\S]*?>/gi, '')
-    .replace(/on[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
-    .replace(/on[a-z]+\s*=\s*[^\s>]+/gi, '')
-    .replace(/javascript:/gi, '');
-  if (!/xmlns\s*=/i.test(clean)) {
-    clean = clean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(trimmed, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return '';
+    const svgRoot = doc.documentElement;
+    if (!svgRoot || svgRoot.tagName.toLowerCase() !== 'svg') return '';
+
+    const cleanNode = (node: Element) => {
+      const tag = node.tagName.toLowerCase();
+      if (!ALLOWED_SVG_TAGS.has(tag)) {
+        node.remove();
+        return;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        const attrName = attr.name.toLowerCase();
+        const attrVal = attr.value.trim();
+        // eslint-disable-next-line no-control-regex
+        const compact = attrVal.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+        const unsafeValue =
+          compact.includes('javascript:') ||
+          compact.includes('vbscript:') ||
+          compact.includes('data:text/html') ||
+          compact.includes('expression(') ||
+          (/^url\(/i.test(attrVal) && !/^url\(#[\w-]+\)$/i.test(attrVal));
+        if (!ALLOWED_SVG_ATTRS.has(attrName) || attrName.startsWith('on') || unsafeValue) {
+          node.removeAttribute(attr.name);
+        }
+      }
+      for (const child of Array.from(node.children)) {
+        cleanNode(child);
+      }
+    };
+
+    cleanNode(svgRoot);
+    if (!svgRoot.getAttribute('xmlns')) {
+      svgRoot.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    return new XMLSerializer().serializeToString(svgRoot);
+  } catch {
+    return '';
   }
-  return clean;
 }
 
 function svgToSafeImageSrc(svgMarkup: string): string {
@@ -1563,69 +1607,8 @@ export const PrivateNotesPadDrawer: React.FC<{
           </button>
         </div>
 
-        {/* Alegria Notes Studio Strip (Targeted CSS selector 1 across all 4 portals) */}
-        <div className="border-b border-slate-100 px-5 py-3 dark:border-slate-800">
-          <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 p-3 shadow-xs dark:border-slate-800 dark:from-slate-950 dark:via-slate-900 dark:to-blue-950/30">
-            <div className="flex items-stretch gap-3">
-              <div className="relative h-24 w-28 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-white dark:border-slate-700 dark:bg-slate-900 sm:w-32">
-                {!bannerImgFailed ? (
-                  <img
-                    src={portalArt.src}
-                    alt={portalArt.alt}
-                    referrerPolicy="no-referrer"
-                    onError={() => setBannerImgFailed(true)}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className={`flex h-full w-full flex-col items-center justify-center p-2 text-center ${palette.softBg}`}>
-                    <StickyNote className={`h-5 w-5 ${palette.primaryText}`} />
-                    <span className="mt-1 text-[10px] font-bold text-slate-700 dark:text-slate-200">
-                      {portalArt.studioLabel}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex min-w-0 flex-1 flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`truncate text-[10px] font-bold uppercase tracking-wider ${palette.primaryText}`}>
-                      {portalArt.studioLabel} · {activeInspiration.tag}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-slate-400">
-                      {(inspirationIdx % portalInspirations.length) + 1}/{portalInspirations.length}
-                    </span>
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-slate-900 dark:text-white">
-                    &ldquo;{activeInspiration.quote}&rdquo;
-                  </p>
-                </div>
-
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setInspirationIdx((i) => (i + 1) % portalInspirations.length)}
-                    className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <RotateCw className="h-3 w-3" />
-                    <span>Next Inspiration</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleApplyInspiration}
-                    className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-semibold text-white shadow-2xs ${palette.primaryBg} ${palette.primaryHover}`}
-                  >
-                    <Wand2 className="h-3 w-3" />
-                    <span>Use in Note</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Sub-navigation + Export Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
+        {/* Pinned Sub-navigation Tabs (always visible above scroll) */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-5 py-2 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
@@ -1641,7 +1624,7 @@ export const PrivateNotesPadDrawer: React.FC<{
                   key={t.id}
                   type="button"
                   onClick={() => setWorkspaceTab(t.id)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
                     workspaceTab === t.id
                       ? `${palette.primaryBg} text-white shadow-2xs`
                       : 'text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800'
@@ -1654,56 +1637,56 @@ export const PrivateNotesPadDrawer: React.FC<{
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               disabled={exportingDrive}
               onClick={() => void handleExportHopeDrive()}
               title="Export formatted note with background, images & diagrams to Course Library Vault"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               <HardDrive className="h-3 w-3 text-blue-600" />
-              <span>{exportingDrive ? 'Saving...' : 'Course Vault'}</span>
+              <span>{exportingDrive ? 'Saving...' : 'Vault'}</span>
             </button>
             <button
               type="button"
               disabled={exportingDocs || !content.trim()}
               onClick={() => void handleExportGoogleDoc()}
               title="Export note to a new Google Doc"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               <FileText className="h-3 w-3 text-emerald-600" />
-              <span>{exportingDocs ? 'Exporting...' : 'Google Docs'}</span>
+              <span>{exportingDocs ? 'Exporting...' : 'Docs'}</span>
             </button>
             <button
               type="button"
               disabled={exportingTask || (!title.trim() && !content.trim())}
               onClick={() => void handleSyncNoteToGoogleTask()}
               title="Sync note action item to Google Tasks (Google Keep requires Workspace Enterprise delegation)"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               <CheckSquare className="h-3 w-3 text-indigo-600" />
-              <span>{exportingTask ? 'Syncing...' : 'Google Tasks'}</span>
+              <span>{exportingTask ? 'Syncing...' : 'Tasks'}</span>
             </button>
             <a
               href="https://keep.google.com"
               target="_blank"
               rel="noopener noreferrer"
               title="Open Google Keep in a new tab (direct Keep API requires enterprise domain-wide delegation)"
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+              className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
             >
               <ExternalLink className="h-3 w-3" />
-              <span>Google Keep</span>
+              <span>Keep</span>
             </a>
           </div>
         </div>
 
-        <div className="border-b border-slate-100 bg-slate-50/40 px-5 py-1.5 text-[10px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/30 dark:text-slate-400">
-          Saved live in EduPulse cloud sync. Export to Google Docs, Google Tasks, or Course Library Vault — Google Keep API requires enterprise domain-wide delegation.
+        <div className="shrink-0 border-b border-slate-100 bg-slate-50/40 px-5 py-1 text-[10px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/30 dark:text-slate-400">
+          Cloud synced live · Export to Docs, Tasks, or Course Vault (Keep API requires enterprise delegation).
         </div>
 
         {lastGoogleDocUrl && (
-          <div className="flex items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-5 py-2 text-[11px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-5 py-2 text-[11px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
             <span>Google Doc created successfully.</span>
             <a
               href={lastGoogleDocUrl}
@@ -1717,7 +1700,69 @@ export const PrivateNotesPadDrawer: React.FC<{
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Compact Notes Studio Editorial Banner (scrolls naturally so Chat AI & Schedule AI start right at the top) */}
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex flex-col sm:flex-row sm:items-stretch">
+              <div className="relative h-24 w-full shrink-0 overflow-hidden border-b border-slate-200/80 bg-slate-50 sm:h-auto sm:w-40 sm:border-b-0 sm:border-r dark:border-slate-800 dark:bg-slate-900">
+                {!bannerImgFailed ? (
+                  <img
+                    src={portalArt.src}
+                    alt={portalArt.alt}
+                    referrerPolicy="no-referrer"
+                    loading="eager"
+                    onError={() => setBannerImgFailed(true)}
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : (
+                  <div className={`flex h-full w-full flex-col items-center justify-center p-3 text-center ${palette.softBg}`}>
+                    <StickyNote className={`h-5 w-5 ${palette.primaryText}`} />
+                    <span className="mt-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                      {portalArt.studioLabel}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                    <span className="truncate font-medium">
+                      <span className={palette.primaryText}>{portalArt.studioLabel}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>{activeInspiration.tag}</span>
+                    </span>
+                    <span className="shrink-0 font-mono tabular-nums text-slate-400">
+                      {(inspirationIdx % portalInspirations.length) + 1}/{portalInspirations.length}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11px] font-medium leading-snug text-slate-800 dark:text-slate-100">
+                    &ldquo;{activeInspiration.quote}&rdquo;
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setInspirationIdx((i) => (i + 1) % portalInspirations.length)}
+                    className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    <span>Next Inspiration</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyInspiration}
+                    className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-medium text-white transition-colors ${palette.primaryBg} ${palette.primaryHover}`}
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>Use in Note</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* TAB 1: Editor + Media Attachments */}
           {workspaceTab === 'editor' && (
             <form
@@ -1831,66 +1876,24 @@ export const PrivateNotesPadDrawer: React.FC<{
                       {videos.map((vid) => {
                         const resolved = vid.videoUrl ? parseVideoSource(vid.videoUrl, vid.mimeType) : null;
                         return (
-                          <div
+                          <InlineVideoPreviewCard
                             key={vid.id}
-                            className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-700 dark:bg-slate-950/70"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenVideoStudio(vid)}
-                              className="group relative h-16 w-24 shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-900 dark:border-slate-700"
-                            >
-                              {vid.posterDataUrl ? (
-                                <img
-                                  src={vid.posterDataUrl}
-                                  alt={vid.name}
-                                  className="h-full w-full object-cover opacity-90 group-hover:opacity-100"
-                                />
-                              ) : (
-                                <div className="flex h-full w-full items-center justify-center bg-slate-900 text-blue-400">
-                                  <Film className="h-5 w-5" />
-                                </div>
-                              )}
-                              <span className="absolute inset-0 flex items-center justify-center bg-slate-950/35">
-                                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-slate-950 shadow">
-                                  <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                                </span>
-                              </span>
-                            </button>
-
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                                {vid.name}
-                              </div>
-                              <div className="mt-0.5 text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                                {vid.sourceType === 'vault'
-                                  ? `Offline Vault${vid.sizeBytes ? ` · ${formatBytesLabel(vid.sizeBytes)}` : ''}`
-                                  : resolved?.label || 'Video Link'}
-                                {vid.durationSec ? ` · ${formatTimecode(vid.durationSec)}` : ''}
-                                {vid.chapters && vid.chapters.length > 0
-                                  ? ` · ${vid.chapters.length} chapters`
-                                  : ''}
-                              </div>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleOpenVideoStudio(vid)}
-                                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-700"
-                                >
-                                  <Play className="h-2.5 w-2.5 fill-current" />
-                                  <span>Preview Studio</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRemoveVideo(vid.id)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-rose-950/40"
-                                >
-                                  <Trash2 className="h-2.5 w-2.5" />
-                                  <span>Remove</span>
-                                </button>
-                              </div>
-                            </div>
-                          </div>
+                            title={vid.name}
+                            url={vid.videoUrl}
+                            localBlobKey={vid.sourceType === 'vault' ? vid.vaultKey : undefined}
+                            mimeType={vid.mimeType || 'video/mp4'}
+                            sizeBytes={vid.sizeBytes}
+                            posterUrl={vid.posterDataUrl}
+                            durationSec={vid.durationSec}
+                            sourceLabel={
+                              vid.sourceType === 'vault'
+                                ? 'Offline Vault Video'
+                                : resolved?.label || 'Video Link'
+                            }
+                            maxVideoHeightClass="max-h-[190px]"
+                            onExpandOverride={() => void handleOpenVideoStudio(vid)}
+                            onRemove={() => void handleRemoveVideo(vid.id)}
+                          />
                         );
                       })}
                     </div>
@@ -1957,6 +1960,15 @@ export const PrivateNotesPadDrawer: React.FC<{
                       className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
+                  {videoLinkInput.trim() && isPreviewableVideoUrl(videoLinkInput) && (
+                    <InlineVideoPreviewCard
+                      title={videoLinkTitle.trim() || 'Video Link Preview'}
+                      url={videoLinkInput.trim()}
+                      sourceLabel="Video Link"
+                      maxVideoHeightClass="max-h-[175px]"
+                      onRemove={() => setVideoLinkInput('')}
+                    />
+                  )}
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -2123,9 +2135,17 @@ export const PrivateNotesPadDrawer: React.FC<{
 
               <div className="max-h-80 space-y-3 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
                 {chatHistory.length === 0 ? (
-                  <p className="py-6 text-center text-[11px] text-slate-400">
-                    Start chatting with AI using your note text, attached images, or videos as live context.
-                  </p>
+                  <div className="flex flex-col items-center justify-center gap-2.5 py-4 text-center sm:flex-row sm:text-left">
+                    <PortalMemphisFigure role={user.role} className="h-20 w-28 shrink-0" />
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        {PORTAL_MEMPHIS_FIGURES[user.role].label} · Notes Chat AI
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Start chatting with AI using your note text, attached images, or videos as live context.
+                      </p>
+                    </div>
+                  </div>
                 ) : (
                   chatHistory.map((turn, idx) => (
                     <div
@@ -2178,7 +2198,7 @@ export const PrivateNotesPadDrawer: React.FC<{
                             <FormattedAiResponse text={turn.text} compact />
                           ) : chatBusy && idx === chatHistory.length - 1 ? (
                             <span className="inline-flex items-center gap-1.5 py-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
-                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                              <span className="h-1.5 w-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-indigo-600 dark:bg-indigo-400" />
                               <span>Writing answer...</span>
                             </span>
                           ) : null}
@@ -2325,6 +2345,15 @@ export const PrivateNotesPadDrawer: React.FC<{
                 compact
               />
 
+              {scheduleEvents.length === 0 && !scheduleSummary && !scheduleBusy && (
+                <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+                  <PortalMemphisFigure role={user.role} className="h-16 w-24 shrink-0" />
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    Add optional timing instructions above and generate structured calendar blocks with ringing bell alarms.
+                  </p>
+                </div>
+              )}
+
               {scheduleSummary && (
                 <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                   <FormattedAiResponse text={scheduleSummary} compact />
@@ -2403,9 +2432,12 @@ export const PrivateNotesPadDrawer: React.FC<{
               />
 
               {!assistResult && !aiLoading ? (
-                <p className="py-4 text-center text-[11px] text-slate-500 dark:text-slate-300">
-                  Click <strong>Generate Aids</strong> above to summarize this note, build clickable study flashcards, and extract To-Do items.
-                </p>
+                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-indigo-200/70 bg-white p-3.5 text-center sm:flex-row sm:text-left dark:border-indigo-900/40 dark:bg-slate-900">
+                  <PortalMemphisFigure role={user.role} className="h-20 w-28 shrink-0" />
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    Click <strong>Generate Aids</strong> above to summarize this note, build clickable study flashcards, and extract To-Do items.
+                  </p>
+                </div>
               ) : assistResult ? (
                 <>
                   {assistResult.summary && (
@@ -2508,15 +2540,7 @@ export const PrivateNotesPadDrawer: React.FC<{
 
             {filteredNotes.length === 0 ? (
               <div className="flex flex-col items-center rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <CorporateMemphisCharacterScene
-                  pose="notes"
-                  domainBrand={{
-                    schoolName: user.schoolName,
-                    domain: user.orgDomain,
-                    isCustomDomain: Boolean(user.orgDomain && !isPersonalDomain(user.orgDomain)),
-                  }}
-                  className="mb-3 h-28 w-48"
-                />
+                <PortalMemphisFigure role={user.role} className="mb-3 h-28 w-44" />
                 <span>
                   No private notes yet. Write a quick note above — only your signed-in account can read or edit these entries.
                 </span>

@@ -7,6 +7,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { EduPulseVideoLoaderOverlay, GlobalPortalErrorOverlay } from './components/PortalStatusOverlays';
 import { isConnectivityOrServerFailure, reportPortalError, setBrowserOfflineState } from './lib/portalActivityBus';
 import { ensureFreshAppVersionCaches } from './lib/appVersion';
+import { initAppUpdateEngine } from './lib/appUpdateEngine';
+import { isFirestoreAssertionError, recoverFromFirestoreAssertion } from './lib/firebase';
+import { isDynamicImportError, triggerSafeChunkReload } from './lib/lazyWithRetry';
 
 declare global {
   interface Window {
@@ -15,7 +18,26 @@ declare global {
 }
 
 if (typeof window !== 'undefined') {
+  if (import.meta.env.DEV && 'serviceWorker' in navigator) {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      void caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => /workbox|vite-pwa|precache|edupulse-dev/i.test(k))
+              .map((k) => caches.delete(k))
+          )
+        )
+        .catch(() => {});
+    }
+  }
   ensureFreshAppVersionCaches();
+  initAppUpdateEngine();
 
   window.gm_authFailure = () => {
     window.dispatchEvent(
@@ -29,8 +51,29 @@ if (typeof window !== 'undefined') {
     );
   };
 
+  window.addEventListener('error', (e) => {
+    const candidate = e.error || e.message;
+    if (isFirestoreAssertionError(candidate)) {
+      e.preventDefault();
+      recoverFromFirestoreAssertion(candidate);
+      return;
+    }
+    if (isDynamicImportError(candidate) && triggerSafeChunkReload()) {
+      e.preventDefault();
+    }
+  });
+
   window.addEventListener('unhandledrejection', (e) => {
     const reason = e.reason;
+    if (isFirestoreAssertionError(reason)) {
+      e.preventDefault();
+      recoverFromFirestoreAssertion(reason);
+      return;
+    }
+    if (isDynamicImportError(reason) && triggerSafeChunkReload()) {
+      e.preventDefault();
+      return;
+    }
     const msg = reason instanceof Error ? reason.message : String(reason || '');
     const stack = (reason instanceof Error && reason.stack) || '';
     if (
@@ -44,8 +87,12 @@ if (typeof window !== 'undefined') {
 
   const origConsoleError = console.error;
   console.error = (...args: unknown[]) => {
-    origConsoleError.apply(console, args);
     const joined = args.map((a) => String(a ?? '')).join(' ');
+    if (isFirestoreAssertionError(joined)) {
+      recoverFromFirestoreAssertion(joined);
+      return;
+    }
+    origConsoleError.apply(console, args);
     // Never treat generic browser localStorage/IndexedDB DOMException QuotaExceededError as a Google Maps failure
     const isMapsQuota = joined.includes('OverQuotaMapError');
     const isMapsAuthOrKey =
@@ -75,17 +122,6 @@ if (typeof window !== 'undefined') {
       );
     }
   };
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => {
-        regs.forEach((r) => {
-          r.update().catch(() => {});
-        });
-      })
-      .catch(() => {});
-  }
 }
 
 function RootShell() {

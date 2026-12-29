@@ -14,7 +14,12 @@ import {
   WebhookEndpointRecord,
 } from '../types/academic';
 import type { WorkspaceSyncDiagnosticsState } from './firebase';
-import { GOOGLE_KEEP_ENTERPRISE_NOTICE } from './firebase';
+import {
+  FIRESTORE_DATABASE_ID,
+  FIRESTORE_TRANSPORT_MODE,
+  GOOGLE_KEEP_ENTERPRISE_NOTICE,
+  getFirestoreRuntimeInfo,
+} from './firebase';
 import { todayIso } from './holidays';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -81,6 +86,7 @@ export const SYSTEM_MAN_PAGES: Record<string, string[]> = {
     '  edu codes rotate <schoolCode>  Rotate or regenerate a school join code',
     '  edu school create "<n>" <code> Provision a new integrated partner school',
     '  edu export-docs [all|json|csv|md]  Export ALL accessible docs into a ZIP bundle',
+    '  edu cache clear                Purge cached user profile & tenant discovery hints',
     '  edu lock-admin <email> <code>  Domain-lock a campus administrator',
     '  edu chmod <perms> <path>       Inspect/simulate mode change on virtual node',
   ],
@@ -110,7 +116,22 @@ export const SYSTEM_MAN_PAGES: Record<string, string[]> = {
   ],
   sys: [
     'SYS(1) — Inspect system telemetry, Firestore health, and environment',
-    'USAGE: sys status | sys health | sys env | sys uptime | sys memory | sys storage',
+    'USAGE: sys status | sys health | sys env | sys uptime | sys memory | sys storage | sys perf',
+  ],
+  db: [
+    'DB(1) — Inspect named Firestore database, transport mode, and live counts',
+    'USAGE: db | db status | db counts | db probe',
+    'INFO:  Shows active databaseId, transport mode (auto-detect-long-polling), cache mode, and latency.',
+  ],
+  perf: [
+    'PERF(1) — Client runtime, listener staging, heap memory & cache diagnostics',
+    'USAGE: perf',
+    'INFO:  Reports browser online state, active/error Firestore listeners, transport, and cache keys.',
+  ],
+  cache: [
+    'CACHE(1) — Inspect or clear EduPulse client performance caches',
+    'USAGE: cache status | cache clear | edu cache clear',
+    'NOTE:  Clears cached user profile & Microsoft tenant discovery hints (never signs you out).',
   ],
   maps: [
     'MAPS(1) — Global Schools Map layers, region jumps & runtime fallback',
@@ -176,6 +197,7 @@ export function buildTerminalVfs(input: VfsBuildInput): VfsNode {
     appVersion,
     uptimeSeconds,
   } = input;
+  const fsInfo = getFirestoreRuntimeInfo();
 
   const appInfoJson = JSON.stringify(
     {
@@ -308,6 +330,10 @@ export function buildTerminalVfs(input: VfsBuildInput): VfsNode {
           `PWD=/`,
           `APP_VERSION=${appVersion}`,
           `NODE_ENV=runtime`,
+          `FIRESTORE_PROJECT_ID=${firebaseConfig.projectId}`,
+          `FIRESTORE_DATABASE_ID=${FIRESTORE_DATABASE_ID}`,
+          `FIRESTORE_TRANSPORT=${FIRESTORE_TRANSPORT_MODE}`,
+          `FIRESTORE_CACHE_MODE=${fsInfo.cacheMode}`,
           `WORKSPACE_CONNECTED=${wsDiag.hasToken ? 'true' : 'false'}`,
           `WORKSPACE_SCOPE_COUNT=${wsDiag.grantedScopes.length}`,
           `TRUSTED_ITS=${trustedIts.length}`,
@@ -351,6 +377,12 @@ export function buildTerminalVfs(input: VfsBuildInput): VfsNode {
             apiKeysActive: apiKeys.filter((k) => k.status === 'ACTIVE').length,
             webhooks: webhookEndpoints.length,
             erpConnectors: erpConnectors.length,
+            firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+            transportMode: FIRESTORE_TRANSPORT_MODE,
+            cacheMode: fsInfo.cacheMode,
+            lastProbeOk: fsInfo.lastProbeOk,
+            lastProbeLatencyMs: fsInfo.lastProbeLatencyMs,
+            videoPreviewerMode: 'lazy-poster-shared-v2',
           },
           null,
           2
@@ -391,13 +423,18 @@ export function buildTerminalVfs(input: VfsBuildInput): VfsNode {
         'firebase.json',
         JSON.stringify(
           {
-            projectId: firebaseConfig.projectId,
-            firestoreDatabaseId:
-              (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-              'ai-studio-remixedupluseint-19204516-4afc-47e2-acd9-760fc90d3077',
+            projectId: fsInfo.projectId,
+            firestoreDatabaseId: fsInfo.databaseId,
+            configHasExplicitDbId: fsInfo.configHasExplicitDbId,
             authDomain: firebaseConfig.authDomain,
+            transportMode: fsInfo.transportMode,
+            cacheMode: fsInfo.cacheMode,
+            lastProbeOk: fsInfo.lastProbeOk,
+            lastProbeLatencyMs: fsInfo.lastProbeLatencyMs,
+            lastProbeAt: fsInfo.lastProbeAt,
+            lastProbeError: fsInfo.lastProbeError,
             countStrategy: 'getCountFromServer (quota-efficient aggregate counts)',
-            consoleUrl: `https://console.firebase.google.com/project/${firebaseConfig.projectId}/overview`,
+            consoleUrl: `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${fsInfo.databaseId}/data`,
           },
           null,
           2

@@ -1826,7 +1826,7 @@ export const ParentPrivateAiView: React.FC<
         ))}
         {combinedChats.length === 0 && (
           <IllustratedEmptyState
-            scene="teaching"
+            scene="ai_tutor"
             title="Start a Private Family Coaching Conversation"
             description="Select a prompt above or write a private question to receive tailored family coaching and daily inspiration."
           />

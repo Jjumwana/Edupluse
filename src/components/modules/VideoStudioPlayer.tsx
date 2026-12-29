@@ -3,6 +3,8 @@ import {
   BookmarkPlus,
   Camera,
   Captions,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   Film,
@@ -50,6 +52,11 @@ export interface VideoStudioPlayerProps {
   initialCaptionsVtt?: string;
   notesContext?: string;
   compact?: boolean;
+  autoActivate?: boolean;
+  hideDeckToggle?: boolean;
+  hideHeaderBar?: boolean;
+  maxVideoHeightClass?: string;
+  onExpandToStudio?: () => void;
   onDownload?: () => void;
   onCaptureScreenshotToNote?: (dataUrl: string, timeSec: number) => void;
   onSaveChapters?: (chapters: VideoChapterItem[]) => void;
@@ -70,6 +77,11 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
   initialCaptionsVtt = '',
   notesContext = '',
   compact = false,
+  autoActivate = false,
+  hideDeckToggle = false,
+  hideHeaderBar = false,
+  maxVideoHeightClass,
+  onExpandToStudio,
   onDownload,
   onCaptureScreenshotToNote,
   onSaveChapters,
@@ -83,6 +95,13 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
   const source = useMemo(() => parseVideoSource(videoUrl, mimeType), [videoUrl, mimeType]);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [activated, setActivated] = useState(autoActivate);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [iframeTimedOut, setIframeTimedOut] = useState(false);
+  const [iframeRetryKey, setIframeRetryKey] = useState(0);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
@@ -108,6 +127,9 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
   const [studyResult, setStudyResult] = useState<VideoStudyResult | null>(null);
   const [embedStartSec, setEmbedStartSec] = useState<number>(0);
 
+  const pipSupported =
+    typeof document !== 'undefined' && Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled);
+
   useEffect(() => {
     setChapters(initialChapters);
   }, [initialChapters]);
@@ -119,12 +141,28 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
   useEffect(() => {
     setVideoError(false);
     setIsPlaying(false);
+    setIsBuffering(false);
+    setActivated(autoActivate);
+    setPosterFailed(false);
+    setIframeLoaded(false);
+    setIframeTimedOut(false);
+    setIframeRetryKey(0);
     setCurrentTime(0);
     setDuration(0);
     setLoopA(null);
     setLoopB(null);
     setEmbedStartSec(0);
-  }, [videoUrl]);
+  }, [videoUrl, autoActivate]);
+
+  // Guard iframe embeds (YouTube / Google Drive / Vimeo) with a 10s load timeout
+  useEffect(() => {
+    if (!activated || source.provider === 'native' || iframeLoaded) return;
+    setIframeTimedOut(false);
+    const timer = window.setTimeout(() => {
+      setIframeTimedOut(true);
+    }, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [activated, source.provider, iframeLoaded, iframeRetryKey, videoUrl]);
 
   useEffect(() => {
     onRegisterVideoElement?.(videoRef.current);
@@ -166,14 +204,33 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
 
   const seekTo = (targetSec: number) => {
     const safeSec = Math.max(0, Number.isFinite(duration) && duration > 0 ? Math.min(duration, targetSec) : targetSec);
-    if (source.provider === 'native' && videoRef.current) {
-      videoRef.current.currentTime = safeSec;
-      setCurrentTime(safeSec);
+    if (source.provider === 'native') {
+      if (!activated) setActivated(true);
+      if (videoRef.current) {
+        videoRef.current.currentTime = safeSec;
+        setCurrentTime(safeSec);
+      }
       return;
     }
     if (source.provider === 'youtube') {
+      setActivated(true);
+      setIframeLoaded(false);
+      setIframeTimedOut(false);
       setEmbedStartSec(Math.floor(safeSec));
     }
+  };
+
+  const handleCopyVideoLink = () => {
+    const link = source.externalUrl || source.playableUrl;
+    if (!link || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    navigator.clipboard
+      .writeText(link)
+      .then(() => {
+        setCopiedLink(true);
+        showToast('Video link copied.');
+        window.setTimeout(() => setCopiedLink(false), 1800);
+      })
+      .catch(() => showToast('Unable to copy link in this browser context.'));
   };
 
   const handleSeekOffset = (deltaSeconds: number) => {
@@ -266,15 +323,18 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
     }
   };
 
-  const handleAddChapter = () => {
+  const handleAddChapter = (quick = false) => {
     const timeSec = Math.max(0, Math.round(currentTime));
-    const label = newChapterLabel.trim() || `Bookmark ${formatTimecode(timeSec)}`;
+    const label = quick
+      ? `Bookmark ${formatTimecode(timeSec)}`
+      : newChapterLabel.trim() || `Bookmark ${formatTimecode(timeSec)}`;
     const next = [...chapters, { id: `ch_${Date.now().toString(36)}`, timeSec, label }].sort(
       (a, b) => a.timeSec - b.timeSec
     );
     setChapters(next);
-    setNewChapterLabel('');
+    if (!quick) setNewChapterLabel('');
     onSaveChapters?.(next);
+    showToast(`Bookmarked ${formatTimecode(timeSec)}`);
   };
 
   const handleDeleteChapter = (id: string) => {
@@ -360,26 +420,42 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-    if (tag === 'input' || tag === 'textarea') return;
-    if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const key = e.key.toLowerCase();
+    if (e.key === ' ' || key === 'k') {
       e.preventDefault();
-      togglePlay();
-    } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') {
+      if (!activated) {
+        setActivated(true);
+      } else {
+        togglePlay();
+      }
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      handleSeekOffset(-5);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      handleSeekOffset(5);
+    } else if (key === 'j') {
       e.preventDefault();
       handleSeekOffset(-10);
-    } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') {
+    } else if (key === 'l') {
       e.preventDefault();
       handleSeekOffset(10);
-    } else if (e.key.toLowerCase() === 'm') {
+    } else if (key === 'm') {
       e.preventDefault();
       toggleMute();
-    } else if (e.key.toLowerCase() === 'c') {
+    } else if (key === 'c') {
       e.preventDefault();
       setCaptionsEnabled((v) => !v);
-    } else if (e.key.toLowerCase() === 'f') {
+    } else if (key === 'b') {
+      e.preventDefault();
+      handleAddChapter(true);
+      setShowDeck(true);
+      setDeckTab('chapters');
+    } else if (key === 'f') {
       e.preventDefault();
       void handleToggleFullscreen();
-    } else if (e.key.toLowerCase() === 's') {
+    } else if (key === 's') {
       e.preventDefault();
       handleCaptureScreenshot();
     }
@@ -406,6 +482,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
       }`}
     >
       {/* Top Studio Bar */}
+      {!hideHeaderBar && (
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3.5 py-2 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <Film className="h-4 w-4 shrink-0 text-blue-400" />
@@ -418,17 +495,19 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void handleRunVideoStudyAI()}
-            disabled={aiBusy}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
-          >
-            {aiBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-            <span>AI Video Notes</span>
-          </button>
+          {!hideDeckToggle && (
+            <button
+              type="button"
+              onClick={() => void handleRunVideoStudyAI()}
+              disabled={aiBusy}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
+            >
+              {aiBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              <span>AI Video Notes</span>
+            </button>
+          )}
 
-          {source.provider === 'native' && (
+          {source.provider === 'native' && !hideDeckToggle && (
             <>
               <button
                 type="button"
@@ -453,28 +532,62 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowDeck((s) => !s)}
-            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-              showDeck
-                ? 'border-blue-500/60 bg-blue-950/60 text-blue-200'
-                : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
-            }`}
-          >
-            <ListVideo className="h-3 w-3" />
-            <span>Study Deck</span>
-          </button>
+          {!hideDeckToggle && (
+            <button
+              type="button"
+              onClick={() => setShowDeck((s) => !s)}
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                showDeck
+                  ? 'border-blue-500/60 bg-blue-950/60 text-blue-200'
+                  : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <ListVideo className="h-3 w-3" />
+              <span>Study Deck</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setTheaterMode((t) => !t)}
-            title="Theater Mode"
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
-          >
-            {theaterMode ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-            <span className="hidden lg:inline">{theaterMode ? 'Exit Theater' : 'Theater'}</span>
-          </button>
+          {onExpandToStudio ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (videoRef.current && !videoRef.current.paused) {
+                  videoRef.current.pause();
+                }
+                setIsPlaying(false);
+                if (source.provider !== 'native') {
+                  setActivated(false);
+                }
+                onExpandToStudio();
+              }}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-500"
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span>Expand to Studio</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setTheaterMode((t) => !t)}
+              title="Theater Mode"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              {theaterMode ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+              <span className="hidden lg:inline">{theaterMode ? 'Exit Theater' : 'Theater'}</span>
+            </button>
+          )}
+
+          {(source.externalUrl || source.playableUrl) && (
+            <button
+              type="button"
+              onClick={handleCopyVideoLink}
+              title="Copy Video Link"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              {copiedLink ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+              <span className="hidden lg:inline">{copiedLink ? 'Copied' : 'Copy Link'}</span>
+            </button>
+          )}
 
           {source.externalUrl && (
             <a
@@ -500,13 +613,54 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Main Split Body */}
       <div className={`flex flex-1 min-h-0 flex-col ${showDeck ? 'lg:flex-row' : ''}`}>
         {/* Video Cinema Stage */}
         <div className="relative flex flex-1 flex-col justify-between bg-black min-w-0">
           <div className="relative flex flex-1 items-center justify-center p-2 sm:p-4 min-h-[240px]">
-            {source.provider === 'native' ? (
+            {!activated ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setActivated(true);
+                  setIframeLoaded(false);
+                  setIframeTimedOut(false);
+                }}
+                aria-label={`Play ${title}`}
+                className="group relative flex aspect-video w-full max-w-5xl items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-950 to-blue-950/60 shadow-2xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {(posterUrl || source.thumbnailUrl) && !posterFailed ? (
+                  <img
+                    src={posterUrl || source.thumbnailUrl}
+                    alt={`${title} preview`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPosterFailed(true)}
+                    className="h-full w-full object-cover opacity-85 transition duration-200 group-hover:scale-[1.02] group-hover:opacity-100"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-2 px-6 text-center">
+                    <Film className="h-10 w-10 text-blue-400/80" />
+                    <span className="text-sm font-semibold text-slate-200 line-clamp-1">{title}</span>
+                    <span className="text-[11px] text-slate-400">{source.label} · Click to load player</span>
+                  </div>
+                )}
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/15 to-transparent" />
+                <div className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/95 text-white shadow-xl ring-2 ring-white/25 transition group-hover:scale-105 group-hover:bg-blue-500">
+                  <Play className="ml-0.5 h-7 w-7 fill-current" />
+                </div>
+                <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between gap-2 text-left text-[11px] text-slate-200">
+                  <span className="truncate font-medium">
+                    {source.label}
+                    {sizeLabel ? ` · ${sizeLabel}` : ''}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] text-slate-300">
+                    Click to load & play
+                  </span>
+                </div>
+              </button>
+            ) : source.provider === 'native' ? (
               videoError ? (
                 <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900 p-5 text-center">
                   <Film className="mx-auto mb-2 h-8 w-8 text-slate-400" />
@@ -521,11 +675,19 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                       type="button"
                       onClick={() => {
                         setVideoError(false);
+                        setIsBuffering(true);
                         videoRef.current?.load();
                       }}
                       className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
                     >
                       Retry Playback
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyVideoLink}
+                      className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                    >
+                      Copy Link
                     </button>
                     {source.externalUrl && (
                       <a
@@ -546,10 +708,19 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                     src={source.playableUrl}
                     poster={posterUrl}
                     playsInline
-                    preload="metadata"
+                    autoPlay
+                    preload="none"
                     loop={isLooping && loopA === null}
                     onClick={togglePlay}
-                    onPlay={() => setIsPlaying(true)}
+                    onPlay={() => {
+                      setIsPlaying(true);
+                      setIsBuffering(false);
+                    }}
+                    onPlaying={() => setIsBuffering(false)}
+                    onWaiting={() => setIsBuffering(true)}
+                    onCanPlay={() => setIsBuffering(false)}
+                    onSeeking={() => setIsBuffering(true)}
+                    onSeeked={() => setIsBuffering(false)}
                     onPause={() => setIsPlaying(false)}
                     onLoadedMetadata={(e) => {
                       const el = e.currentTarget;
@@ -557,6 +728,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                       el.playbackRate = rate;
                       el.volume = volume;
                       el.muted = isMuted;
+                      setIsBuffering(false);
                     }}
                     onTimeUpdate={(e) => {
                       const el = e.currentTarget;
@@ -565,16 +737,29 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                         el.currentTime = loopA;
                       }
                     }}
-                    onError={() => setVideoError(true)}
+                    onError={() => {
+                      setIsBuffering(false);
+                      setVideoError(true);
+                    }}
                     aria-label={title}
                     className={`w-full rounded-xl border border-slate-800/80 bg-black object-contain shadow-2xl ${
-                      theaterMode ? 'max-h-[76vh]' : compact ? 'max-h-[42vh]' : 'max-h-[62vh]'
+                      theaterMode
+                        ? 'max-h-[76vh]'
+                        : maxVideoHeightClass || (compact ? 'max-h-[42vh]' : 'max-h-[62vh]')
                     }`}
                   >
                     {vttBlobUrl && captionsEnabled && (
                       <track kind="subtitles" src={vttBlobUrl} srcLang="en" label="Captions" default />
                     )}
                   </video>
+
+                  {isBuffering && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-950/75 ring-1 ring-white/20">
+                        <Loader2 className="h-5 w-5 animate-spin text-blue-400" />
+                      </div>
+                    </div>
+                  )}
 
                   {/* Accessible Scrimmed Caption Overlay */}
                   {activeCue && captionsEnabled && (
@@ -584,7 +769,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                   )}
 
                   {/* Center Play Overlay when paused */}
-                  {!isPlaying && (
+                  {!isPlaying && !isBuffering && (
                     <button
                       type="button"
                       onClick={togglePlay}
@@ -597,17 +782,69 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                 </div>
               )
             ) : (
-              <div className="w-full max-w-5xl">
-                <div className="aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-2xl">
+              <div className="w-full max-w-5xl space-y-2">
+                <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black shadow-2xl">
+                  {!iframeLoaded && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/90 text-xs text-slate-300">
+                      <Loader2 className="h-5 w-5 animate-spin text-blue-400" />
+                      <span>Loading {source.label}...</span>
+                    </div>
+                  )}
                   <iframe
+                    key={`${resolvedIframeUrl}_${iframeRetryKey}`}
                     src={resolvedIframeUrl}
                     title={title}
+                    onLoad={() => {
+                      setIframeLoaded(true);
+                      setIframeTimedOut(false);
+                    }}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                     allowFullScreen
                     referrerPolicy="strict-origin-when-cross-origin"
                     className="h-full w-full border-0"
                   />
                 </div>
+                {(iframeTimedOut || source.provider === 'gdrive' || source.provider === 'youtube') && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-[11px] text-slate-300">
+                    <span>
+                      {iframeTimedOut
+                        ? `${source.label} took longer than expected to respond or blocks embedding.`
+                        : source.provider === 'gdrive'
+                        ? 'If Google Drive asks for sign-in or denies preview, open the link directly.'
+                        : 'Playback restricted in this frame? Open directly on YouTube.'}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIframeLoaded(false);
+                          setIframeTimedOut(false);
+                          setIframeRetryKey((k) => k + 1);
+                        }}
+                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        Retry Embed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyVideoLink}
+                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        Copy Link
+                      </button>
+                      {source.externalUrl && (
+                        <a
+                          href={source.externalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded bg-blue-600 px-2 py-1 font-semibold text-white hover:bg-blue-500"
+                        >
+                          Open in New Tab
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -619,7 +856,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
           </div>
 
           {/* Custom Native Transport Control Deck */}
-          {source.provider === 'native' && !videoError && (
+          {source.provider === 'native' && activated && !videoError && (
             <div className="border-t border-slate-800/90 bg-slate-900/95 px-3.5 py-2.5">
               {/* Scrubbing Bar + Chapter Markers + A-B Loop Overlay */}
               <div className="relative mb-2 flex items-center">
@@ -808,6 +1045,31 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => {
+                      handleAddChapter(true);
+                      setShowDeck(true);
+                      setDeckTab('chapters');
+                    }}
+                    title="Bookmark current timestamp (B)"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-800/80 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                  >
+                    <BookmarkPlus className="h-3 w-3 text-amber-400" />
+                    <span className="hidden sm:inline">Mark</span>
+                  </button>
+
+                  {pipSupported && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePiP()}
+                      title="Picture-in-Picture"
+                      className="inline-flex items-center rounded-md border border-slate-800 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700"
+                    >
+                      <PictureInPicture2 className="h-3 w-3" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
                     onClick={() => void handleToggleFullscreen()}
                     title="Fullscreen (F)"
                     className="inline-flex items-center rounded-md border border-slate-800 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700"
@@ -815,6 +1077,30 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                     <Maximize2 className="h-3 w-3" />
                   </button>
                 </div>
+              </div>
+
+              <div className="mt-2 hidden flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-800/60 pt-1.5 text-[10px] text-slate-500 sm:flex">
+                <span>
+                  <kbd className="font-mono text-slate-300">Space</kbd> / <kbd className="font-mono text-slate-300">K</kbd> Play
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">←</kbd>/<kbd className="font-mono text-slate-300">→</kbd> ±5s
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">J</kbd>/<kbd className="font-mono text-slate-300">L</kbd> ±10s
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">B</kbd> Bookmark
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">C</kbd> Captions
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">M</kbd> Mute
+                </span>
+                <span>
+                  <kbd className="font-mono text-slate-300">F</kbd> Fullscreen
+                </span>
               </div>
             </div>
           )}
@@ -870,7 +1156,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          handleAddChapter();
+                          handleAddChapter(false);
                         }
                       }}
                       placeholder={`Label at ${formatTimecode(currentTime)}...`}
@@ -878,7 +1164,7 @@ export const VideoStudioPlayer: React.FC<VideoStudioPlayerProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={handleAddChapter}
+                      onClick={() => handleAddChapter(false)}
                       className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 font-semibold text-white hover:bg-blue-500"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" />

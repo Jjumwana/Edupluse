@@ -11,7 +11,11 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
+        devOptions: {
+          enabled: false,
+          type: 'module',
+        },
         includeAssets: [
           'favicon.ico',
           'favicon-ed.svg',
@@ -65,6 +69,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

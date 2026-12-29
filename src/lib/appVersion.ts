@@ -1,7 +1,51 @@
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 export const APP_VERSION_STORAGE_KEY = 'edupulse_app_version';
 export const POST_RESET_BANNER_KEY = 'edupulse_post_reset_banner';
 export const POST_RESET_DISMISSED_KEY = 'edupulse_post_reset_dismissed';
+
+export interface BuiltInReleaseGroup {
+  group: string;
+  items: string[];
+}
+
+export const CURRENT_RELEASE_TITLE = 'EduPulse v2.1.0 — System & Media Update';
+export const CURRENT_RELEASE_SUMMARY =
+  'Sleeker update notifications, built-in inline video previews across every uploader, stronger sync recovery, and polished portal UI.';
+
+export const BUILTIN_RELEASE_GROUPS: BuiltInReleaseGroup[] = [
+  {
+    group: 'Built-In Video & Media',
+    items: [
+      'Instant compact video previewer with Expand to Studio across every upload picker, form, and pasted link.',
+      'Full MP4, WebM, MOV, Google Drive, YouTube, and Vimeo support inside Library & Labs, EduDrive, Notes Studio, Class Chat, Assignments, and Innovation Hub.',
+    ],
+  },
+  {
+    group: 'Reliability & Recovery',
+    items: [
+      'Automatic single retry and safe cooldown-guarded reload when a lazy module fails to fetch after an update.',
+      'Hardened Firestore live sync listeners with forced long-polling and automatic assertion recovery.',
+    ],
+  },
+  {
+    group: 'Updates & Offline Safety',
+    items: [
+      'Redesigned compact update toast with expandable What’s New notes and safe in-memory Preview Popup testing.',
+      'App-shell refreshes strictly protect saved notes, local video vaults, offline snapshots, and queued edits.',
+    ],
+  },
+  {
+    group: 'Five-Portal Design Polish',
+    items: [
+      'Distinct Corporate Memphis figures tailored for Student, Teacher, Parent, Administrator, and Manager portals.',
+      'Cleaner hairline borders, tabular numerals, single-line controls, and balanced light/dark contrast.',
+    ],
+  },
+];
+
+export const BUILTIN_RELEASE_NOTES_FLAT: string[] = BUILTIN_RELEASE_GROUPS.flatMap((g) =>
+  g.items.map((item) => `${g.group}: ${item}`)
+);
 
 export interface PostResetBannerState {
   version: string;
@@ -9,13 +53,55 @@ export interface PostResetBannerState {
   resetAt: string;
 }
 
+export const APP_UPDATE_STATE_KEY = 'edupulse_update_state_v1';
+
 const PRESERVED_PREFIXES = ['firebase:', 'firebaseLocalStorage'];
 const PRESERVED_KEYS = new Set([
   'edupulse_theme',
   APP_VERSION_STORAGE_KEY,
   POST_RESET_BANNER_KEY,
   POST_RESET_DISMISSED_KEY,
+  APP_UPDATE_STATE_KEY,
+  'edupulse_low_bandwidth_mode',
+  'edupulse_preferred_language',
+  'edupulse_preferred_timezone',
 ]);
+
+export function compareSemver(a: string, b: string): number {
+  const clean = (v: string) =>
+    String(v || '0.0.0')
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => {
+        const parsed = Number.parseInt(n, 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      });
+  const pa = clean(a);
+  const pb = clean(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+export async function refreshAppShellCachesOnly(): Promise<number> {
+  if (typeof window === 'undefined' || !('caches' in window)) return 0;
+  try {
+    const keys = await window.caches.keys();
+    const targets = keys.filter(
+      (k) => !k.includes('offline-vault') && !k.includes('firebase')
+    );
+    await Promise.all(targets.map((k) => window.caches.delete(k).catch(() => false)));
+    return targets.length;
+  } catch {
+    return 0;
+  }
+}
 
 export function ensureFreshAppVersionCaches(): { upgraded: boolean; previousVersion: string | null } {
   if (typeof window === 'undefined') {

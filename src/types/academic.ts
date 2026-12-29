@@ -1442,7 +1442,39 @@ export type PortalTab =
   | 'business_hub'
   | 'subscription'
   | 'integrated_schools'
-  | 'cloud_sync';
+  | 'cloud_sync'
+  | 'release_updates';
+
+export type AppReleaseCategory =
+  | 'BUILD_ASSET'
+  | 'RELEASE_NOTICE'
+  | 'SECURITY_URGENT'
+  | 'DATA_REFRESH';
+
+export type AppReleaseSeverity = 'INFO' | 'RECOMMENDED' | 'URGENT';
+
+export type AppReleaseActionMode = 'RELOAD_APP' | 'REFRESH_DATA' | 'NOTICE_ONLY';
+
+export type AppReleaseTargetRole = 'ALL' | UserRole;
+
+export interface AppReleaseRecord {
+  id: string;
+  version: string;
+  title: string;
+  summary: string;
+  notes: string[];
+  category: AppReleaseCategory;
+  severity: AppReleaseSeverity;
+  targetRoles: AppReleaseTargetRole[];
+  actionMode: AppReleaseActionMode;
+  requiresOnline: boolean;
+  status: 'ACTIVE' | 'ARCHIVED';
+  minSupportedVersion?: string;
+  publishedBy: string;
+  publishedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface UserSecuritySettings {
   uid: string;

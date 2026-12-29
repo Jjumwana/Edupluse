@@ -612,7 +612,7 @@ export const GradersSystemPanel: React.FC<GradersSystemPanelProps> = ({
             <button
               type="submit"
               disabled={submittingPromo || !targetStudent}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
             >
               <Award className="h-4 w-4" />
               <span>{submittingPromo ? 'Submitting Proposal...' : 'Submit Promotion Proposal'}</span>
@@ -630,7 +630,7 @@ export const GradersSystemPanel: React.FC<GradersSystemPanelProps> = ({
         </div>
 
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[640px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <th className="py-2 pr-3 font-semibold">Student</th>

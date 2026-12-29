@@ -19,7 +19,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { renderMarkdownToSanitizedHtml } from '../../../lib/hopeDriveVault';
+import { renderMarkdownToSanitizedHtml, sanitizeRenderedHtml } from '../../../lib/hopeDriveVault';
 import { getHighlightStyle } from '../../../lib/documentHighlights';
 import {
   DocumentHighlightColor,
@@ -855,7 +855,7 @@ export const PdfCanvasPreviewer: React.FC<PdfCanvasPreviewerProps> = ({
                 </h1>
                 <div
                   className="prose prose-slate dark:prose-invert mt-4 max-w-none text-sm leading-relaxed text-slate-800 dark:text-slate-200 [overflow-wrap:break-word] [&_h1]:mt-4 [&_h1]:text-base [&_h1]:font-bold [&_h2]:mt-5 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-blue-900 dark:[&_h2]:text-blue-300 [&_li]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2.5"
-                  dangerouslySetInnerHTML={{ __html: activeFallbackHtml }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeRenderedHtml(activeFallbackHtml) }}
                 />
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-3 text-[11px] text-slate-500 dark:text-slate-400">
                   <span>Published by {resource.ownerName} · {resource.sizeLabel}</span>

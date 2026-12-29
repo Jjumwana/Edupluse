@@ -12,14 +12,19 @@ import {
 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { getUserSecuritySettings, saveUserSecuritySettings } from '../../lib/firestoreService';
+import { getUserSecuritySettings, logAuditEvent, saveUserSecuritySettings } from '../../lib/firestoreService';
 import { RolePalette, ToastKind } from '../../lib/roleTheme';
 import { downloadPngDataUrl } from '../../lib/brandedQr';
 import {
   buildOtpAuthUri,
+  clearTwoFactorFailures,
+  clearTwoFactorSession,
   generateBackupCodes,
   generateBase32Secret,
   generateQrDataUrl,
+  getTwoFactorLockoutState,
+  markTwoFactorSessionVerified,
+  recordTwoFactorFailure,
   verifyAndConsumeBackupCode,
   verifyTotpCode,
 } from '../../lib/totpAndSafety';
@@ -47,6 +52,20 @@ export const TwoFactorAuthPanel: React.FC<{
   const [busy, setBusy] = useState(false);
   const [testCode, setTestCode] = useState('');
   const [savingGovernance, setSavingGovernance] = useState(false);
+  const [pendingAction, setPendingAction] = useState<'DISABLE' | 'REGENERATE' | null>(null);
+  const [stepUpConfirmCode, setStepUpConfirmCode] = useState('');
+
+  const emitSecurityAudit = (action: string, details: string) => {
+    void logAuditEvent({
+      actorId: user.uid,
+      actorName: user.displayName || user.email,
+      actorRole: user.role,
+      action,
+      targetCollection: 'userSecurity',
+      targetId: user.uid,
+      details,
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     let active = true;
@@ -99,11 +118,8 @@ export const TwoFactorAuthPanel: React.FC<{
         lastVerifiedAt: new Date().toISOString(),
       };
       await saveUserSecuritySettings(user.uid, payload);
-      try {
-        window.sessionStorage.setItem(`edupulse_2fa_verified_${user.uid}`, '1');
-      } catch {
-        // Ignore session storage errors
-      }
+      markTwoFactorSessionVerified(user.uid);
+      clearTwoFactorFailures(user.uid);
       const saved: UserSecuritySettings = { uid: user.uid, ...payload };
       setSec(saved);
       setPlainBackupCodes(plainCodes);
@@ -111,6 +127,7 @@ export const TwoFactorAuthPanel: React.FC<{
       setQrUrl('');
       setVerifyInput('');
       onSecurityUpdated?.(saved);
+      emitSecurityAudit('TWO_FACTOR_ENABLED', `Enabled RFC 6238 TOTP 2FA with 8 hashed backup codes for ${user.email}`);
       notify('Authenticator App 2FA enabled with 8 single-use backup codes.', 'success');
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Failed to enable 2FA.', 'error');
@@ -119,53 +136,84 @@ export const TwoFactorAuthPanel: React.FC<{
     }
   };
 
-  const handleRegenerateBackupCodes = async () => {
-    if (!sec?.totpEnabled || !sec.totpSecret) return;
-    setBusy(true);
-    try {
-      const { plainCodes, hashedCodes } = await generateBackupCodes(8);
-      const payload = {
-        totpEnabled: true,
-        totpSecret: sec.totpSecret,
-        backupCodeHashes: hashedCodes,
-        enforceForSensitiveActions: sec.enforceForSensitiveActions,
-        lastVerifiedAt: sec.lastVerifiedAt,
-      };
-      await saveUserSecuritySettings(user.uid, payload);
-      const saved = { uid: user.uid, ...payload };
-      setSec(saved);
-      setPlainBackupCodes(plainCodes);
-      onSecurityUpdated?.(saved);
-      notify('Generated 8 fresh single-use backup codes (previous codes invalidated).', 'success');
-    } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Could not regenerate backup codes.', 'error');
-    } finally {
-      setBusy(false);
+  const verifyStepUpForAction = async (candidate: string): Promise<{ ok: boolean; remainingHashes?: string[] }> => {
+    if (!sec?.totpSecret) return { ok: false };
+    const lock = getTwoFactorLockoutState(user.uid);
+    if (lock.remainingSeconds > 0) {
+      notify(`Too many failed codes. Wait ${lock.remainingSeconds}s before retrying.`, 'error');
+      return { ok: false };
     }
+    const okTotp = await verifyTotpCode(sec.totpSecret, candidate);
+    if (okTotp) {
+      clearTwoFactorFailures(user.uid);
+      return { ok: true };
+    }
+    const backup = await verifyAndConsumeBackupCode(candidate, sec.backupCodeHashes || []);
+    if (backup.matched) {
+      clearTwoFactorFailures(user.uid);
+      return { ok: true, remainingHashes: backup.remainingHashes };
+    }
+    const nextLock = recordTwoFactorFailure(user.uid);
+    emitSecurityAudit('TWO_FACTOR_VERIFY_FAILED', `Failed step-up verification attempt #${nextLock.attempts} for ${user.email}`);
+    notify(
+      nextLock.remainingSeconds > 0
+        ? `Invalid code. Temporarily locked for ${nextLock.remainingSeconds}s.`
+        : 'Invalid 6-digit authenticator code or backup code.',
+      'error'
+    );
+    return { ok: false };
   };
 
-  const handleDisable2FA = async () => {
+  const handleConfirmPendingAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingAction || !sec?.totpEnabled || !sec.totpSecret) return;
     setBusy(true);
     try {
-      await saveUserSecuritySettings(user.uid, {
-        totpEnabled: false,
-        totpSecret: '',
-        backupCodeHashes: [],
-        enforceForSensitiveActions: false,
-      });
-      const disabledState: UserSecuritySettings = {
-        uid: user.uid,
-        totpEnabled: false,
-        totpSecret: '',
-        backupCodeHashes: [],
-        enforceForSensitiveActions: false,
-      };
-      setSec(disabledState);
-      setPlainBackupCodes([]);
-      onSecurityUpdated?.(disabledState);
-      notify('Two-Factor Authentication turned off for this account.', 'info');
+      const check = await verifyStepUpForAction(stepUpConfirmCode);
+      if (!check.ok) return;
+
+      if (pendingAction === 'REGENERATE') {
+        const { plainCodes, hashedCodes } = await generateBackupCodes(8);
+        const payload = {
+          totpEnabled: true,
+          totpSecret: sec.totpSecret,
+          backupCodeHashes: hashedCodes,
+          enforceForSensitiveActions: sec.enforceForSensitiveActions,
+          lastVerifiedAt: new Date().toISOString(),
+        };
+        await saveUserSecuritySettings(user.uid, payload);
+        markTwoFactorSessionVerified(user.uid);
+        const saved = { uid: user.uid, ...payload };
+        setSec(saved);
+        setPlainBackupCodes(plainCodes);
+        onSecurityUpdated?.(saved);
+        emitSecurityAudit('TWO_FACTOR_BACKUP_REGENERATED', `Regenerated 8 single-use backup codes for ${user.email}`);
+        notify('Generated 8 fresh single-use backup codes (previous codes invalidated).', 'success');
+      } else {
+        await saveUserSecuritySettings(user.uid, {
+          totpEnabled: false,
+          totpSecret: '',
+          backupCodeHashes: [],
+          enforceForSensitiveActions: false,
+        });
+        clearTwoFactorSession(user.uid);
+        const disabledState: UserSecuritySettings = {
+          uid: user.uid,
+          totpEnabled: false,
+          totpSecret: '',
+          backupCodeHashes: [],
+          enforceForSensitiveActions: false,
+        };
+        setSec(disabledState);
+        setPlainBackupCodes([]);
+        onSecurityUpdated?.(disabledState);
+        emitSecurityAudit('TWO_FACTOR_DISABLED', `Disabled TOTP 2FA after step-up confirmation for ${user.email}`);
+        notify('Two-Factor Authentication turned off for this account.', 'info');
+      }
+      setPendingAction(null);
+      setStepUpConfirmCode('');
     } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Could not disable 2FA.', 'error');
+      notify(err instanceof Error ? err.message : 'Unable to complete 2FA update.', 'error');
     } finally {
       setBusy(false);
     }
@@ -249,6 +297,10 @@ export const TwoFactorAuthPanel: React.FC<{
           ? 'Staff & Administrator 2FA policy enabled campus-wide.'
           : 'Staff & Administrator 2FA requirement set to optional.',
         'success'
+      );
+      emitSecurityAudit(
+        'TWO_FACTOR_POLICY_UPDATED',
+        `Set campus Staff & Admin 2FA requirement to ${next ? 'REQUIRED' : 'OPTIONAL'}`
       );
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Unable to update 2FA policy.', 'error');
@@ -444,7 +496,10 @@ export const TwoFactorAuthPanel: React.FC<{
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleRegenerateBackupCodes()}
+                onClick={() => {
+                  setPendingAction('REGENERATE');
+                  setStepUpConfirmCode('');
+                }}
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
                 <RefreshCw className="h-3 w-3" />
@@ -453,13 +508,52 @@ export const TwoFactorAuthPanel: React.FC<{
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleDisable2FA()}
+                onClick={() => {
+                  setPendingAction('DISABLE');
+                  setStepUpConfirmCode('');
+                }}
                 className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:bg-slate-900 dark:text-rose-300"
               >
                 Disable 2FA
               </button>
             </div>
           </div>
+
+          {pendingAction && (
+            <form
+              onSubmit={handleConfirmPendingAction}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 dark:border-amber-900/50 dark:bg-amber-950/30"
+            >
+              <span className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                Confirm your current 6-digit TOTP or backup code to{' '}
+                {pendingAction === 'DISABLE' ? 'disable 2FA' : 'regenerate backup codes'}:
+              </span>
+              <input
+                autoFocus
+                value={stepUpConfirmCode}
+                onChange={(e) => setStepUpConfirmCode(e.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+                className="w-44 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-mono text-xs dark:border-amber-800 dark:bg-slate-950"
+              />
+              <button
+                type="submit"
+                disabled={busy || !stepUpConfirmCode.trim()}
+                className="rounded-lg bg-amber-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+              >
+                {busy ? 'Confirming...' : 'Confirm Action'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingAction(null);
+                  setStepUpConfirmCode('');
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
 
           <form onSubmit={handleTestVerification} className="flex flex-wrap items-center gap-2 pt-1">
             <input
@@ -475,6 +569,9 @@ export const TwoFactorAuthPanel: React.FC<{
             >
               Test Code
             </button>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              Verified sessions automatically expire after 8 hours.
+            </span>
           </form>
         </div>
       )}
@@ -525,24 +622,37 @@ export const TwoFactorStepUpModal: React.FC<{
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [lockSeconds, setLockSeconds] = useState(() => getTwoFactorLockoutState(user.uid).remainingSeconds);
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const id = window.setInterval(() => {
+      setLockSeconds(getTwoFactorLockoutState(user.uid).remainingSeconds);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [lockSeconds, user.uid]);
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
+    const lock = getTwoFactorLockoutState(user.uid);
+    if (lock.remainingSeconds > 0) {
+      setLockSeconds(lock.remainingSeconds);
+      setError(`Too many failed attempts. Please wait ${lock.remainingSeconds}s before trying again.`);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const okTotp = await verifyTotpCode(security.totpSecret, code);
       if (okTotp) {
-        try {
-          window.sessionStorage.setItem(`edupulse_2fa_verified_${user.uid}`, '1');
-        } catch {
-          // Ignore
-        }
+        clearTwoFactorFailures(user.uid);
+        markTwoFactorSessionVerified(user.uid);
         onVerified({ ...security, lastVerifiedAt: new Date().toISOString() });
         return;
       }
       const backup = await verifyAndConsumeBackupCode(code, security.backupCodeHashes || []);
       if (backup.matched) {
+        clearTwoFactorFailures(user.uid);
         await saveUserSecuritySettings(user.uid, {
           totpEnabled: security.totpEnabled,
           totpSecret: security.totpSecret,
@@ -550,11 +660,16 @@ export const TwoFactorStepUpModal: React.FC<{
           enforceForSensitiveActions: security.enforceForSensitiveActions,
           lastVerifiedAt: new Date().toISOString(),
         });
-        try {
-          window.sessionStorage.setItem(`edupulse_2fa_verified_${user.uid}`, '1');
-        } catch {
-          // Ignore
-        }
+        markTwoFactorSessionVerified(user.uid);
+        void logAuditEvent({
+          actorId: user.uid,
+          actorName: user.displayName || user.email,
+          actorRole: user.role,
+          action: 'TWO_FACTOR_BACKUP_USED',
+          targetCollection: 'userSecurity',
+          targetId: user.uid,
+          details: `Consumed single-use backup code (${backup.remainingHashes.length} remaining) for ${user.email}`,
+        }).catch(() => {});
         onVerified({
           ...security,
           backupCodeHashes: backup.remainingHashes,
@@ -562,7 +677,22 @@ export const TwoFactorStepUpModal: React.FC<{
         });
         return;
       }
-      setError('Invalid 6-digit authenticator code or backup code.');
+      const nextLock = recordTwoFactorFailure(user.uid);
+      setLockSeconds(nextLock.remainingSeconds);
+      void logAuditEvent({
+        actorId: user.uid,
+        actorName: user.displayName || user.email,
+        actorRole: user.role,
+        action: 'TWO_FACTOR_VERIFY_FAILED',
+        targetCollection: 'userSecurity',
+        targetId: user.uid,
+        details: `Failed 2FA step-up attempt #${nextLock.attempts} for ${user.email}`,
+      }).catch(() => {});
+      setError(
+        nextLock.remainingSeconds > 0
+          ? `Too many failed codes. Locked for ${nextLock.remainingSeconds}s.`
+          : 'Invalid 6-digit authenticator code or backup code.'
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
@@ -614,10 +744,10 @@ export const TwoFactorStepUpModal: React.FC<{
           </button>
           <button
             type="submit"
-            disabled={busy || !code.trim()}
+            disabled={busy || lockSeconds > 0 || !code.trim()}
             className={`rounded-xl px-5 py-2 text-xs font-semibold text-white disabled:opacity-50 ${palette.primaryBg}`}
           >
-            {busy ? 'Verifying...' : 'Unlock Portal'}
+            {lockSeconds > 0 ? `Retry in ${lockSeconds}s` : busy ? 'Verifying...' : 'Unlock Portal'}
           </button>
         </div>
       </form>

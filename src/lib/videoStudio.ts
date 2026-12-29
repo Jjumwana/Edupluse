@@ -103,7 +103,7 @@ export function parseVideoSource(rawUrl: string, mimeType = ''): ResolvedVideoSo
       provider: 'youtube',
       label: 'YouTube Video',
       playableUrl: clean,
-      embedUrl: `https://www.youtube.com/embed/${id}?rel=0&modestbranding=1`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
       externalUrl: `https://www.youtube.com/watch?v=${id}`,
       thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
       canControlPlayback: false,
@@ -126,9 +126,11 @@ export function parseVideoSource(rawUrl: string, mimeType = ''): ResolvedVideoSo
     };
   }
 
-  // Google Drive preview
+  // Google Drive preview (file/d/<id>, open?id=<id>, uc?id=<id>, uc?export=download&id=<id>)
   const driveMatch =
-    /(?:drive\.google\.com\/file\/d\/|drive\.google\.com\/open\?id=)([A-Za-z0-9_-]{15,})/i.exec(clean);
+    /(?:drive\.google\.com\/file\/d\/|drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{15,})/i.exec(
+      clean
+    );
   if (driveMatch?.[1]) {
     const id = driveMatch[1];
     return {

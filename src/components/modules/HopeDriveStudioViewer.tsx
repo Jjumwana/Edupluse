@@ -2258,7 +2258,7 @@ export const HopeDriveStudioViewer: React.FC<HopeDriveStudioViewerProps> = ({
               )}
               {copilotBusy && (copilotMessages[copilotMessages.length - 1]?.role !== 'ai') && (
                 <div className="mr-2 flex items-center gap-2 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30 px-3 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
-                  <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse dark:bg-blue-400" />
+                  <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse motion-reduce:animate-none dark:bg-blue-400" />
                   <span>Writing response...</span>
                 </div>
               )}

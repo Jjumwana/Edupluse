@@ -13,6 +13,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Video,
   XCircle,
 } from 'lucide-react';
 import { createRecord, deleteRecord, updateRecord } from '../../lib/firestoreService';
@@ -33,7 +34,21 @@ import { DualFileUploadPicker } from '../DualFileUploadPicker';
 import { IllustratedEmptyState, TabHeroBanner } from '../MemphisIllustration';
 import { FormattedAiResponse } from '../FormattedAiResponse';
 import { CampusResourcePreviewModal } from './HopeDriveStudioViewer';
+import { VideoStudioPlayer } from './VideoStudioPlayer';
 import { isVideoLikeUrl } from '../../lib/videoStudio';
+import { InlineVideoPreviewCard, isPreviewableVideoUrl } from '../VideoPreviewInline';
+
+function validateSafeVideoUrl(raw: string): string | null {
+  const clean = raw.trim();
+  if (!clean) return null;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 function inferDriveFileTypeFromBook(b: LibraryBook): DriveFileType {
   const url = (b.resourceUrl || '').toLowerCase();
@@ -104,6 +119,8 @@ export const LibraryAndLabView: React.FC<
   const [resClassId, setResClassId] = useState(classes[0]?.id || '');
   const [resNotes, setResNotes] = useState('');
   const [resAttachment, setResAttachment] = useState<AttachedUploadItem | null>(null);
+  const [resVideoUrl, setResVideoUrl] = useState('');
+  const [inlineVideoId, setInlineVideoId] = useState<string | null>(null);
 
   // Add Book (Staff)
   const [bTitle, setBTitle] = useState('');
@@ -112,6 +129,7 @@ export const LibraryAndLabView: React.FC<
   const [bType, setBType] = useState<LibraryBook['resourceType']>('DIGITAL_TEXTBOOK');
   const [bSummary, setBSummary] = useState('');
   const [bookAttachment, setBookAttachment] = useState<AttachedUploadItem | null>(null);
+  const [bookVideoUrl, setBookVideoUrl] = useState('');
 
   // Book Lab Equipment
   const [eqId, setEqId] = useState(equipment[0]?.id || '');
@@ -155,23 +173,36 @@ export const LibraryAndLabView: React.FC<
 
   const handlePublishCourseResource = async (e: React.FormEvent) => {
     e.preventDefault();
-    const title = (resTitle.trim() || resAttachment?.name || '').trim();
+    const rawVideo = resVideoUrl.trim();
+    const safeVideoUrl = rawVideo ? validateSafeVideoUrl(rawVideo) : null;
+    if (rawVideo && !safeVideoUrl) {
+      notify('Enter a valid https:// video link (YouTube, Vimeo, Google Drive, or MP4/WebM URL).', 'error');
+      return;
+    }
+    const title = (resTitle.trim() || resAttachment?.name || (safeVideoUrl ? 'Video Lesson' : '')).trim();
     if (!title) {
-      notify('Enter a resource title or attach a file.', 'error');
+      notify('Enter a resource title, attach a file/video, or paste a video link.', 'error');
       return;
     }
     const cls = classes.find((c) => c.id === resClassId);
+    const resolvedUrl = resAttachment?.url || safeVideoUrl || undefined;
+    const isVideo =
+      resAttachment?.fileType === 'VIDEO' ||
+      Boolean(safeVideoUrl) ||
+      Boolean(resolvedUrl && isVideoLikeUrl(resolvedUrl));
     try {
       await createRecord('driveResources', {
         folderId: 'root',
         classId: cls?.id || 'school_general',
         className: cls?.name || 'All School',
         title: title.slice(0, 160),
-        fileType: resAttachment?.fileType || 'DOC',
-        mimeType: resAttachment?.mimeType || 'text/plain',
-        ...(resAttachment?.url ? { url: resAttachment.url } : {}),
+        fileType: isVideo ? 'VIDEO' : resAttachment?.fileType || 'DOC',
+        mimeType:
+          resAttachment?.mimeType ||
+          (isVideo ? 'video/mp4' : 'text/plain'),
+        ...(resolvedUrl ? { url: resolvedUrl } : {}),
         ...(resAttachment?.driveFileId ? { driveFileId: resAttachment.driveFileId } : {}),
-        sizeLabel: resAttachment?.sizeLabel || '12 KB',
+        sizeLabel: resAttachment?.sizeLabel || (safeVideoUrl ? 'Video Link' : '12 KB'),
         summaryNotes: (resNotes.trim() || resAttachment?.textContent || '').slice(0, 4900),
         visibility: cls ? 'CLASS' : 'SCHOOL',
         ownerId: user.uid,
@@ -179,8 +210,14 @@ export const LibraryAndLabView: React.FC<
       });
       setResTitle('');
       setResNotes('');
+      setResVideoUrl('');
       setResAttachment(null);
-      notify(`Published "${title}" into Course Materials & Studio.`, 'success');
+      notify(
+        isVideo
+          ? `Published video "${title}" into Library & Studio.`
+          : `Published "${title}" into Course Materials & Studio.`,
+        'success'
+      );
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Unable to publish course resource.', 'error');
     }
@@ -219,13 +256,20 @@ export const LibraryAndLabView: React.FC<
   const handleAddBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bTitle.trim() || !bAuthor.trim()) return;
+    const rawVideo = bookVideoUrl.trim();
+    const safeVideoUrl = rawVideo ? validateSafeVideoUrl(rawVideo) : null;
+    if (rawVideo && !safeVideoUrl) {
+      notify('Enter a valid https:// video link (YouTube, Vimeo, Google Drive, or MP4/WebM URL).', 'error');
+      return;
+    }
+    const finalResourceUrl = bookAttachment?.url || safeVideoUrl || undefined;
     try {
       await createRecord('books', {
         title: bTitle.trim().slice(0, 180),
         author: bAuthor.trim().slice(0, 120),
         category: bCategory.trim().slice(0, 60),
         resourceType: bType,
-        ...(bookAttachment?.url ? { resourceUrl: bookAttachment.url } : {}),
+        ...(finalResourceUrl ? { resourceUrl: finalResourceUrl } : {}),
         ...(bookAttachment?.driveFileId ? { driveFileId: bookAttachment.driveFileId.slice(0, 160) } : {}),
         totalCopies: 15,
         availableCopies: 15,
@@ -235,8 +279,14 @@ export const LibraryAndLabView: React.FC<
       setBTitle('');
       setBAuthor('');
       setBSummary('');
+      setBookVideoUrl('');
       setBookAttachment(null);
-      notify('Book added to Digital Library.', 'success');
+      notify(
+        safeVideoUrl || bookAttachment?.fileType === 'VIDEO'
+          ? 'Video resource added to Digital Library.'
+          : 'Book added to Digital Library.',
+        'success'
+      );
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Failed to add book.', 'error');
     }
@@ -466,20 +516,38 @@ export const LibraryAndLabView: React.FC<
                   <span>Add Resource</span>
                 </button>
               </div>
-              <DualFileUploadPicker
-                compact
-                value={bookAttachment}
-                onChange={(item) => {
-                  setBookAttachment(item);
-                  if (!item) return;
-                  if (!bTitle.trim()) setBTitle(item.name.replace(/\.[^.]+$/, '').slice(0, 180));
-                  if (!bSummary.trim() && item.textContent) setBSummary(item.textContent.slice(0, 5800));
-                  if (item.fileType === 'PDF') setBType('PDF_GUIDE');
-                }}
-                notify={notify}
-                deviceLabel="Upload Book / Guide"
-                driveLabel="Attach from Google Drive"
-              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  type="url"
+                  value={bookVideoUrl}
+                  onChange={(e) => setBookVideoUrl(e.target.value)}
+                  placeholder="Optional video link (https:// YouTube, Vimeo, Drive, MP4/WebM)..."
+                  className="min-w-0 w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+                <DualFileUploadPicker
+                  compact
+                  value={bookAttachment}
+                  onChange={(item) => {
+                    setBookAttachment(item);
+                    if (!item) return;
+                    if (!bTitle.trim()) setBTitle(item.name.replace(/\.[^.]+$/, '').slice(0, 180));
+                    if (!bSummary.trim() && item.textContent) setBSummary(item.textContent.slice(0, 5800));
+                    if (item.fileType === 'PDF') setBType('PDF_GUIDE');
+                  }}
+                  notify={notify}
+                  deviceLabel="Upload Book / Guide / Video"
+                  driveLabel="Attach from Google Drive"
+                />
+              </div>
+              {bookVideoUrl.trim() && isPreviewableVideoUrl(bookVideoUrl) && (
+                <InlineVideoPreviewCard
+                  title={bTitle.trim() || 'Linked Video Preview'}
+                  url={bookVideoUrl.trim()}
+                  sourceLabel="Video Link"
+                  maxVideoHeightClass="max-h-[240px]"
+                  onRemove={() => setBookVideoUrl('')}
+                />
+              )}
             </form>
           )}
 
@@ -538,12 +606,12 @@ export const LibraryAndLabView: React.FC<
                       <a
                         href={b.resourceUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         download={b.resourceUrl.startsWith('data:') ? b.title : undefined}
                         className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
                       >
                         <ExternalLink className="h-3 w-3" />
-                        <span>Download</span>
+                        <span>{inferDriveFileTypeFromBook(b) === 'VIDEO' ? 'Watch Source' : 'Download'}</span>
                       </a>
                     )}
                   </div>
@@ -701,13 +769,14 @@ export const LibraryAndLabView: React.FC<
                   key={ft}
                   type="button"
                   onClick={() => setResourceTypeFilter(ft)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     resourceTypeFilter === ft
                       ? `${palette.primaryBg} text-white`
                       : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {ft === 'ALL' ? 'All Formats' : ft}
+                  {ft === 'VIDEO' && <Video className="h-3 w-3" />}
+                  <span>{ft === 'ALL' ? 'All Formats' : ft === 'VIDEO' ? 'Videos' : ft}</span>
                 </button>
               ))}
             </div>
@@ -719,13 +788,13 @@ export const LibraryAndLabView: React.FC<
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-xs dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Publish Course File, Slide Deck, PDF, or Workbook
+                Publish Course File, Slide Deck, PDF, Workbook, or Video
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <input
                   value={resTitle}
                   onChange={(e) => setResTitle(e.target.value)}
-                  placeholder="Resource Title (e.g. Kinematics Lecture Slides.pptx)"
+                  placeholder="Resource Title (e.g. Lab Demo Video.mp4 or Slides.pptx)"
                   className="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                 />
                 <select
@@ -748,24 +817,42 @@ export const LibraryAndLabView: React.FC<
                   <span>Publish to Course Studio</span>
                 </button>
               </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  type="url"
+                  value={resVideoUrl}
+                  onChange={(e) => setResVideoUrl(e.target.value)}
+                  placeholder="Paste video link (https:// YouTube, Vimeo, Drive, MP4/WebM)..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+                <DualFileUploadPicker
+                  compact
+                  value={resAttachment}
+                  onChange={(item) => {
+                    setResAttachment(item);
+                    if (item && !resTitle.trim()) setResTitle(item.name);
+                    if (item?.textContent && !resNotes.trim()) setResNotes(item.textContent.slice(0, 4900));
+                  }}
+                  notify={notify}
+                  deviceLabel="Upload Video / PPTX / PDF / DOC"
+                  driveLabel="Import Video or File from Drive"
+                />
+              </div>
+              {resVideoUrl.trim() && isPreviewableVideoUrl(resVideoUrl) && (
+                <InlineVideoPreviewCard
+                  title={resTitle.trim() || 'Linked Video Lesson Preview'}
+                  url={resVideoUrl.trim()}
+                  sourceLabel="Video Link"
+                  maxVideoHeightClass="max-h-[240px]"
+                  onRemove={() => setResVideoUrl('')}
+                />
+              )}
               <textarea
                 rows={2}
                 value={resNotes}
                 onChange={(e) => setResNotes(e.target.value)}
-                placeholder="Optional slide markdown outline (# Slide Title ... ---), document notes, or CSV rows..."
+                placeholder="Optional video description, slide markdown outline (# Slide Title ... ---), notes, or CSV rows..."
                 className="w-full rounded-xl border border-slate-200 p-2.5 dark:border-slate-700 dark:bg-slate-950"
-              />
-              <DualFileUploadPicker
-                compact
-                value={resAttachment}
-                onChange={(item) => {
-                  setResAttachment(item);
-                  if (item && !resTitle.trim()) setResTitle(item.name);
-                  if (item?.textContent && !resNotes.trim()) setResNotes(item.textContent.slice(0, 4900));
-                }}
-                notify={notify}
-                deviceLabel="Upload PPTX / PDF / DOCX / XLSX"
-                driveLabel="Import from Google Drive"
               />
             </form>
           )}
@@ -790,39 +877,64 @@ export const LibraryAndLabView: React.FC<
                     {r.summaryNotes || `Shared by ${r.ownerName}`}
                   </p>
                 </div>
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setStudioResource(r)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-white ${palette.primaryBg}`}
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>Open in Studio</span>
-                  </button>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {r.url && (
-                      <a
-                        href={r.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        <span>Source</span>
-                      </a>
-                    )}
-                    {isStaff && (
+                <div className="mt-4 space-y-3 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                  {inlineVideoId === r.id && r.fileType === 'VIDEO' && r.url && (
+                    <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                      <VideoStudioPlayer
+                        videoUrl={r.url}
+                        title={r.title}
+                        mimeType={r.mimeType}
+                        sizeLabel={r.sizeLabel}
+                        compact
+                      />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.fileType === 'VIDEO' && r.url && (
+                        <button
+                          type="button"
+                          onClick={() => setInlineVideoId((prev) => (prev === r.id ? null : r.id))}
+                          className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          <span>{inlineVideoId === r.id ? 'Hide Player' : 'Play Video'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleDeleteDriveResource(r)}
-                        title={`Remove ${r.title}`}
-                        aria-label={`Remove ${r.title}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                        onClick={() => setStudioResource(r)}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 font-semibold text-white ${palette.primaryBg}`}
                       >
-                        <Trash2 className="h-3 w-3" />
-                        <span>Remove</span>
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Open in Studio</span>
                       </button>
-                    )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.url && (
+                        <a
+                          href={r.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>Source</span>
+                        </a>
+                      )}
+                      {isStaff && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDriveResource(r)}
+                          title={`Remove ${r.title}`}
+                          aria-label={`Remove ${r.title}`}
+                          className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-rose-200 px-2 py-1 font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

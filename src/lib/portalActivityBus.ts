@@ -17,6 +17,7 @@ export interface PortalOverlaySnapshot {
   authLabel: string;
   activeRequestsCount: number;
   activeRequestLabel: string;
+  showProgressBar: boolean;
   showVideoLoader: boolean;
   loaderStartedAt: number | null;
   isOffline: boolean;
@@ -30,7 +31,7 @@ interface ActiveTaskEntry {
   suppressGlobalVideo: boolean;
 }
 
-const LONG_REQUEST_THRESHOLD_MS = 1400;
+const LONG_REQUEST_THRESHOLD_MS = 650;
 
 let authPendingState = false;
 let authLabelState = 'Verifying your school role & campus profile...';
@@ -47,7 +48,7 @@ function buildSnapshot(): PortalOverlaySnapshot {
   const activeEntries = Array.from(activeTasks.values());
   const firstVisibleTask = activeEntries.find((t) => !t.suppressGlobalVideo) || activeEntries[0];
   const hasVisibleVideoTask = activeEntries.some((t) => !t.suppressGlobalVideo);
-  const showVideoLoader = authPendingState || (showLongRequestVideo && hasVisibleVideoTask);
+  const showProgressBar = authPendingState || (showLongRequestVideo && hasVisibleVideoTask);
   return {
     authPending: authPendingState,
     authLabel: authPendingState
@@ -55,7 +56,8 @@ function buildSnapshot(): PortalOverlaySnapshot {
       : firstVisibleTask?.label || 'Processing your EduPulse request...',
     activeRequestsCount: activeTasks.size,
     activeRequestLabel: firstVisibleTask?.label || 'Processing your EduPulse request...',
-    showVideoLoader,
+    showProgressBar,
+    showVideoLoader: showProgressBar,
     loaderStartedAt,
     isOffline: isOfflineState,
     activeError: activeErrorState,

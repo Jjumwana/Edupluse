@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, LogOut, ShieldAlert } from 'lucide-react';
+import { AppUpdateToastBanner } from './components/AppUpdateBanner';
 import { PortalShell } from './components/PortalShell';
 import { PostResetBanner } from './components/PostResetBanner';
 import { EduPulseVideoLoaderOverlay } from './components/PortalStatusOverlays';
 import { LegalDocumentContent, PublicPages, PublicPageView } from './components/PublicPages';
 import {
   logoutSchoolSession,
+  readCachedUserProfile,
   subscribeSchoolAuth,
   testFirestoreConnection,
   waitForAuthPopupSettled,
@@ -77,8 +79,13 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
     let authRunSeq = 0;
-    const initialConnectionReady = testFirestoreConnection().catch(() => ({ ok: false }));
-    setAuthVerificationPending(true, 'Verifying your partner school session & role...');
+    // Delay background connectivity probe slightly so it never races the critical sign-in read
+    const probeTimer = window.setTimeout(() => {
+      if (!disposed) {
+        void testFirestoreConnection().catch(() => ({ ok: false }));
+      }
+    }, 900);
+    setAuthVerificationPending(true, 'Checking session...');
 
     const unsub = subscribeSchoolAuth(
       async (authUser) => {
@@ -91,15 +98,45 @@ export default function App() {
           }
           return;
         }
-        try {
-          if (!disposed) {
-            setAuthVerificationPending(true, 'Authenticating your EduPulse role & campus profile...');
+
+        // Fast cached load for returning verified users
+        const cached = readCachedUserProfile(authUser.uid);
+        const authEmail = (authUser.email || '').toLowerCase();
+        const usedCache = Boolean(
+          cached && cached.status === 'ACTIVE' && cached.email.toLowerCase() === authEmail
+        );
+        if (usedCache && cached && !disposed && authRunSeq === runId) {
+          setUserProfile(cached as UserProfile);
+          setDomainError(null);
+          setAuthReady(true);
+          if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+            window.history.replaceState({}, '', '/');
           }
-          await initialConnectionReady;
-          if (disposed || authRunSeq !== runId) return;
+          setAuthVerificationPending(true, 'Refreshing profile...');
+        } else if (!disposed) {
+          setAuthVerificationPending(true, 'Verifying campus profile...');
+        }
+
+        try {
           const profile = await ensureSchoolUserProfile(authUser);
           if (disposed || authRunSeq !== runId) return;
-          setUserProfile(profile);
+          setUserProfile((prev) => {
+            if (
+              prev &&
+              prev.uid === profile.uid &&
+              prev.role === profile.role &&
+              prev.status === profile.status &&
+              prev.schoolId === profile.schoolId &&
+              prev.schoolName === profile.schoolName &&
+              prev.displayName === profile.displayName &&
+              prev.photoURL === profile.photoURL &&
+              JSON.stringify(prev.linkedStudentIds || []) ===
+                JSON.stringify(profile.linkedStudentIds || [])
+            ) {
+              return prev;
+            }
+            return profile;
+          });
           setDomainError(null);
           if (typeof window !== 'undefined' && window.location.pathname === '/login') {
             window.history.replaceState({}, '', '/');
@@ -110,8 +147,17 @@ export default function App() {
             err instanceof Error
               ? err.message
               : 'Unable to load your EduPulse school profile. Please try again.';
+          const transientOffline = isConnectivityOrServerFailure(err);
+
+          // Do not kick out a verified user already running from valid cache during a transient offline blip
+          if (usedCache && transientOffline) {
+            setAuthReady(true);
+            setAuthVerificationPending(false);
+            return;
+          }
+
           setDomainError(errMessage);
-          if (isConnectivityOrServerFailure(err)) {
+          if (transientOffline) {
             reportPortalError({
               title: 'Sign-In Verification Interrupted',
               message: errMessage,
@@ -147,6 +193,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      window.clearTimeout(probeTimer);
       setAuthVerificationPending(false);
       unsub();
     };
@@ -178,6 +225,7 @@ export default function App() {
             <LegalDocumentContent section={publicView} />
           </div>
         </div>
+        <AppUpdateToastBanner />
       </div>
     );
   }
@@ -185,11 +233,16 @@ export default function App() {
   if (!authReady && !isDirectLegalPath(publicView) && publicView !== 'help') {
     return (
       <div className="glass-canvas hero-grid-bg min-h-screen">
-        <EduPulseVideoLoaderOverlay
-          forceVisible
-          label="Verifying EduPulse Session & Role"
-          subtitle="Collecting your verified identity, campus domain, and active role permissions..."
-        />
+        <EduPulseVideoLoaderOverlay forceVisible label="Checking EduPulse session..." />
+        <div className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 pt-16">
+          <div className="h-8 w-44 rounded-lg bg-slate-200/70 dark:bg-slate-800/70 animate-pulse motion-reduce:animate-none" />
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <div className="h-28 rounded-xl bg-slate-200/60 dark:bg-slate-800/60 animate-pulse motion-reduce:animate-none" />
+            <div className="h-28 rounded-xl bg-slate-200/60 dark:bg-slate-800/60 animate-pulse motion-reduce:animate-none" />
+            <div className="h-28 rounded-xl bg-slate-200/60 dark:bg-slate-800/60 animate-pulse motion-reduce:animate-none" />
+          </div>
+          <div className="mt-4 h-64 rounded-xl bg-slate-200/50 dark:bg-slate-800/50 animate-pulse motion-reduce:animate-none" />
+        </div>
       </div>
     );
   }
@@ -206,6 +259,7 @@ export default function App() {
           dark={dark}
           onToggleDark={() => setDark((d) => !d)}
         />
+        <AppUpdateToastBanner />
       </>
     );
   }
@@ -265,6 +319,7 @@ export default function App() {
             </button>
           </div>
         </div>
+        <AppUpdateToastBanner />
       </div>
     );
   }

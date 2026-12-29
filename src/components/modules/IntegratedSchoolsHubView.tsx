@@ -609,10 +609,10 @@ export const IntegratedSchoolsHubView: React.FC<IntegratedSchoolsHubViewProps> =
       />
 
       {/* Network KPI Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="grid items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Integrated Campuses</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {totalCampuses}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -620,9 +620,9 @@ export const IntegratedSchoolsHubView: React.FC<IntegratedSchoolsHubViewProps> =
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Paid &amp; Active Pilots</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {activePaidCount}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -630,9 +630,9 @@ export const IntegratedSchoolsHubView: React.FC<IntegratedSchoolsHubViewProps> =
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">White-Label Portals</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {whiteLabelCount}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -640,9 +640,9 @@ export const IntegratedSchoolsHubView: React.FC<IntegratedSchoolsHubViewProps> =
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">API / Webhook / ERP Links</div>
-          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {totalConnectors}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">

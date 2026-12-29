@@ -491,7 +491,10 @@ export const TrustCenterView: React.FC<TrustCenterViewProps> = ({
                   'Institutional privacy rules, Socratic AI guardrails, and verified classroom data access apply.'}
               </p>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                {user.role !== 'STUDENT' && user.role !== 'ADMINISTRATOR' ? (
+                {user.role !== 'STUDENT' &&
+                user.role !== 'ADMINISTRATOR' &&
+                user.role !== 'TEACHER' &&
+                user.role !== 'PARENT' ? (
                   <button
                     type="button"
                     onClick={() => onNavigateTab('global_schools')}

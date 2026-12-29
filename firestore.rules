@@ -24,6 +24,22 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function tsOk() {
+      return resource == null ? incoming().createdAt == request.time : incoming().createdAt == existing().createdAt;
+    }
+
+    function tsOwnerOk(k) {
+      return resource == null
+        ? (incoming()[k] == request.auth.uid && incoming().createdAt == request.time)
+        : (incoming()[k] == existing()[k] && incoming().createdAt == existing().createdAt);
+    }
+
+    function tsSelfOk(k) {
+      return incoming()[k] == request.auth.uid && (resource == null
+        ? incoming().createdAt == request.time
+        : (existing()[k] == request.auth.uid && incoming().createdAt == existing().createdAt));
+    }
+
     function isValidId(id) {
       return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
     }
@@ -1787,6 +1803,29 @@ service cloud.firestore {
         && data.createdAt is timestamp && data.updatedAt is timestamp;
     }
 
+    function isValidAppRelease(data) {
+      return data.keys().hasOnly([
+          'version', 'title', 'summary', 'notes', 'category', 'severity',
+          'targetRoles', 'actionMode', 'requiresOnline', 'status',
+          'minSupportedVersion', 'publishedBy', 'publishedByName', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.version, 40)
+        && isNonEmptyStr(data.title, 120)
+        && isNonEmptyStr(data.summary, 400)
+        && (data.notes is list && data.notes.size() <= 20 && (data.notes.size() == 0 || data.notes[0] is string))
+        && data.category in ['BUILD_ASSET', 'RELEASE_NOTICE', 'SECURITY_URGENT', 'DATA_REFRESH']
+        && data.severity in ['INFO', 'RECOMMENDED', 'URGENT']
+        && (data.targetRoles is list && data.targetRoles.size() >= 1 && data.targetRoles.size() <= 6 && data.targetRoles[0] is string)
+        && data.actionMode in ['RELOAD_APP', 'REFRESH_DATA', 'NOTICE_ONLY']
+        && data.requiresOnline is bool
+        && data.status in ['ACTIVE', 'ARCHIVED']
+        && optStr(data, 'minSupportedVersion', 40)
+        && isValidId(data.publishedBy)
+        && isNonEmptyStr(data.publishedByName, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidModerationLog(data) {
       return data.keys().hasOnly([
           'actorId', 'actorName', 'actorRole', 'schoolId', 'channel', 'severity', 'categories', 'reason', 'snippet', 'createdAt'
@@ -2071,7 +2110,7 @@ service cloud.firestore {
 
     match /academicYears/{yearId} {
       allow get: if isActiveUser();
-      allow list: if isSignedIn() && (isStaff() || resource.data.isCurrent in [true, false]);
+      allow list: if isActiveUser() && (isStaff() || resource.data.isCurrent in [true, false]);
       allow create, update: if isValidId(yearId) && isAdmin() && isValidAcademicYear(incoming()) && incoming().updatedAt == request.time
         && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
           || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
@@ -2080,7 +2119,7 @@ service cloud.firestore {
 
     match /terms/{termId} {
       allow get: if isActiveUser();
-      allow list: if isSignedIn() && (isStaff() || resource.data.status in ['UPCOMING', 'ACTIVE', 'COMPLETED']);
+      allow list: if isActiveUser() && (isStaff() || resource.data.status in ['UPCOMING', 'ACTIVE', 'COMPLETED']);
       allow create, update: if isValidId(termId) && isAdmin() && isValidTerm(incoming()) && incoming().updatedAt == request.time
         && ((resource == null && exists(/databases/$(database)/documents/academicYears/$(incoming().academicYearId)) && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
           || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
@@ -2089,7 +2128,7 @@ service cloud.firestore {
 
     match /subjects/{subjectId} {
       allow get: if isActiveUser();
-      allow list: if isSignedIn() && (isStaff() || resource.data.code != '');
+      allow list: if isActiveUser() && (isStaff() || resource.data.code != '');
       allow create, update: if isValidId(subjectId) && isValidSubject(incoming()) && incoming().updatedAt == request.time
         && ((resource == null && (isAdmin() || (isActiveUser() && !isParent() && subjectId == 'subj_gcr_general')) && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
           || (resource != null && isAdmin() && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
@@ -2494,26 +2533,20 @@ service cloud.firestore {
     match /studyPlans/{planId} {
       allow get, delete: if isPrimaryBootstrapAdmin() || (isNonParentActive() && existing().studentId == request.auth.uid);
       allow list: if isPrimaryBootstrapAdmin() || (isNonParentActive() && resource.data.studentId == request.auth.uid);
-      allow create, update: if isValidId(planId) && isNonParentActive() && isValidStudyPlan(incoming()) && incoming().studentId == request.auth.uid && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().studentId == request.auth.uid && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(planId) && isNonParentActive() && isValidStudyPlan(incoming()) && incoming().updatedAt == request.time && tsSelfOk('studentId');
     }
 
     match /aiStudioCreations/{creationId} {
       allow get, delete: if isPrimaryBootstrapAdmin() || (isActiveUser() && (existing().ownerId == request.auth.uid || isAdmin()));
       allow list: if isPrimaryBootstrapAdmin() || (isActiveUser() && resource.data.ownerId == request.auth.uid);
-      allow create, update: if isValidId(creationId) && isActiveUser() && isValidAIStudioCreation(incoming()) && incoming().ownerId == request.auth.uid && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().ownerId == request.auth.uid && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(creationId) && isActiveUser() && isValidAIStudioCreation(incoming()) && incoming().updatedAt == request.time && tsSelfOk('ownerId');
     }
 
     // STRICTLY PRIVATE: Only the owning student can ever access wellbeingEntries
     match /wellbeingEntries/{entryId} {
       allow get, delete: if isPrimaryBootstrapAdmin() || (isNonParentActive() && existing().studentId == request.auth.uid);
       allow list: if isPrimaryBootstrapAdmin() || (isNonParentActive() && resource.data.studentId == request.auth.uid);
-      allow create, update: if isValidId(entryId) && isNonParentActive() && isValidWellbeingEntry(incoming()) && incoming().studentId == request.auth.uid && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().studentId == request.auth.uid && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(entryId) && isNonParentActive() && isValidWellbeingEntry(incoming()) && incoming().updatedAt == request.time && tsSelfOk('studentId');
     }
 
     // CONFIDENTIAL: Student + Verified Counselors + Admins only (ordinary Teachers and Parents cannot read)
@@ -2532,14 +2565,12 @@ service cloud.firestore {
     match /clubs/{clubId} {
       allow get: if isActiveUser();
       allow list: if isSignedIn() && (isStaff() || resource.data.status in ['Recruiting', 'Active', 'Archived']);
-      allow create, update: if isValidId(clubId) && isStaff() && isValidClub(incoming()) && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(clubId) && isStaff() && isValidClub(incoming()) && incoming().updatedAt == request.time && tsOwnerOk('createdBy');
       allow delete: if isAdmin();
 
       match /members/{memberId} {
         allow get: if isActiveUser();
-        allow list: if isSignedIn() && (isPrimaryBootstrapAdmin() || resource.data.uid is string);
+        allow list: if isActiveUser() && (isPrimaryBootstrapAdmin() || resource.data.uid is string);
         allow create: if isValidId(clubId) && isValidId(memberId) && isActiveUser() && exists(/databases/$(database)/documents/clubs/$(clubId)) && isValidClubMember(incoming()) && (isOwner(memberId) || isStaff()) && incoming().uid == memberId && incoming().joinedAt == request.time;
         allow update: if false;
         allow delete: if isOwner(memberId) || isStaff();
@@ -2560,7 +2591,7 @@ service cloud.firestore {
 
       match /feedback/{feedbackId} {
         allow get: if isActiveUser();
-        allow list: if isSignedIn() && (isPrimaryBootstrapAdmin() || resource.data.projectId == projectId);
+        allow list: if isActiveUser() && (isPrimaryBootstrapAdmin() || resource.data.projectId == projectId);
         allow create: if isValidId(projectId) && isValidId(feedbackId) && isStaff() && exists(/databases/$(database)/documents/innovationProjects/$(projectId)) && isValidProjectFeedback(incoming()) && incoming().projectId == projectId && incoming().authorId == request.auth.uid && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isAdmin();
@@ -2571,8 +2602,8 @@ service cloud.firestore {
       allow get: if isActiveUser();
       allow list: if isSignedIn() && (isStaff() || resource.data.audience in ['everyone', 'students', 'class']);
       allow create, update: if isValidId(announcementId) && isValidAnnouncement(incoming()) && incoming().updatedAt == request.time
-        && ((resource == null && isStaff() && incoming().authorId == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().authorId == existing().authorId && incoming().createdAt == existing().createdAt && (isAdmin() || existing().authorId == request.auth.uid)));
+        && tsOwnerOk('authorId')
+        && (resource == null ? isStaff() : (isAdmin() || existing().authorId == request.auth.uid));
       allow delete: if isAdmin() || existing().authorId == request.auth.uid;
     }
 
@@ -2580,13 +2611,13 @@ service cloud.firestore {
       allow get: if isActiveUser();
       allow list: if isSignedIn() && (isStaff() || resource.data.category in ['Academics', 'Sports', 'Clubs', 'School Holiday', 'Urgent']);
       allow create, update: if isValidId(eventId) && isValidEvent(incoming()) && incoming().updatedAt == request.time
-        && ((resource == null && isStaff() && incoming().authorId == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().authorId == existing().authorId && incoming().createdAt == existing().createdAt && (isAdmin() || existing().authorId == request.auth.uid)));
+        && tsOwnerOk('authorId')
+        && (resource == null ? isStaff() : (isAdmin() || existing().authorId == request.auth.uid));
       allow delete: if isAdmin() || existing().authorId == request.auth.uid;
 
       match /rsvps/{userId} {
         allow get: if isOwner(userId) || isStaff();
-        allow list: if isSignedIn() && (isPrimaryBootstrapAdmin() || resource.data.uid is string);
+        allow list: if isActiveUser() && (isPrimaryBootstrapAdmin() || resource.data.uid == request.auth.uid || isStaff());
         allow create, update: if isValidId(eventId) && isValidId(userId) && isOwner(userId) && exists(/databases/$(database)/documents/events/$(eventId)) && isValidEventRsvp(incoming()) && incoming().uid == userId && incoming().updatedAt == request.time;
         allow delete: if isOwner(userId) || isAdmin();
       }
@@ -2595,17 +2626,13 @@ service cloud.firestore {
     match /calendarNotes/{noteId} {
       allow get, delete: if isPrimaryBootstrapAdmin() || isOwner(existing().ownerId);
       allow list: if isPrimaryBootstrapAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
-      allow create, update: if isValidId(noteId) && isActiveUser() && isValidCalendarNote(incoming()) && incoming().ownerId == request.auth.uid && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().ownerId == request.auth.uid && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(noteId) && isActiveUser() && isValidCalendarNote(incoming()) && incoming().updatedAt == request.time && tsSelfOk('ownerId');
     }
 
     match /calendarReminders/{reminderId} {
       allow get, delete: if isPrimaryBootstrapAdmin() || isOwner(existing().ownerId);
       allow list: if isPrimaryBootstrapAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
-      allow create, update: if isValidId(reminderId) && isActiveUser() && isValidCalendarReminder(incoming()) && incoming().ownerId == request.auth.uid && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().ownerId == request.auth.uid && incoming().createdAt == existing().createdAt));
+      allow create, update: if isValidId(reminderId) && isActiveUser() && isValidCalendarReminder(incoming()) && incoming().updatedAt == request.time && tsSelfOk('ownerId');
     }
 
     match /notifications/{notificationId} {
@@ -2645,8 +2672,8 @@ service cloud.firestore {
     }
 
     match /classMessages/{messageId} {
-      allow read: if isSignedIn() && !isParent() && (resource.data.senderId == request.auth.uid || resource.data.channelId != 'staff_lounge' || isStaff());
-      allow create: if isValidId(messageId) && isSignedIn() && !isParent() && isValidClassMessage(incoming()) && incoming().senderId == request.auth.uid && (incoming().channelId != 'staff_lounge' || isStaff()) && incoming().createdAt == request.time;
+      allow read: if isActiveUser() && !isParent() && (resource.data.senderId == request.auth.uid || resource.data.channelId != 'staff_lounge' || isStaff());
+      allow create: if isValidId(messageId) && isActiveUser() && !isParent() && isValidClassMessage(incoming()) && incoming().senderId == request.auth.uid && (incoming().channelId != 'staff_lounge' || isStaff()) && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() || isOwner(existing().senderId);
     }
@@ -2758,10 +2785,8 @@ service cloud.firestore {
       allow create, update: if isValidId(noteId)
         && isActiveUser()
         && isValidPrivateNote(incoming())
-        && incoming().uid == request.auth.uid
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().uid == request.auth.uid && incoming().createdAt == existing().createdAt));
+        && tsSelfOk('uid');
     }
 
     // Admin & Teacher Timetable Slots (Published slots visible to campus members)
@@ -2772,8 +2797,8 @@ service cloud.firestore {
         && isStaff()
         && isValidTimetableSlot(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && (isAdmin() || existing().teacherId == request.auth.uid || existing().createdBy == request.auth.uid)));
+        && tsOwnerOk('createdBy')
+        && (resource == null || isAdmin() || existing().teacherId == request.auth.uid || existing().createdBy == request.auth.uid);
       allow delete: if isAdmin() || (isTeacher() && (existing().teacherId == request.auth.uid || existing().createdBy == request.auth.uid));
     }
 
@@ -2784,10 +2809,8 @@ service cloud.firestore {
       allow create, update: if isValidId(todoId)
         && isNonParentActive()
         && isValidStudentTodo(incoming())
-        && incoming().uid == request.auth.uid
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().uid == request.auth.uid && incoming().createdAt == existing().createdAt));
+        && tsSelfOk('uid');
     }
 
     // Graders System: Campus-scoped Grade-Level Cohort Promotions (Admin approval required)
@@ -2872,10 +2895,9 @@ service cloud.firestore {
       allow create, update: if isValidId(highlightId)
         && isActiveUser()
         && isValidDocumentHighlight(incoming())
-        && incoming().ownerId == request.auth.uid
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdAt == request.time)
-          || (resource != null && existing().ownerId == request.auth.uid && incoming().resourceId == existing().resourceId && incoming().targetKind == existing().targetKind && incoming().createdAt == existing().createdAt));
+        && tsSelfOk('ownerId')
+        && (resource == null || (incoming().resourceId == existing().resourceId && incoming().targetKind == existing().targetKind));
     }
 
     // STRICTLY PRIVATE: Owner-only TOTP Two-Factor Authentication secret & backup code hashes
@@ -2884,6 +2906,7 @@ service cloud.firestore {
       allow list, delete: if isPrimaryBootstrapAdmin();
       allow create, update: if isValidId(userId)
         && isOwner(userId)
+        && isActiveUser()
         && isValidUserSecurity(incoming())
         && incoming().uid == userId
         && incoming().updatedAt == request.time;
@@ -2961,8 +2984,8 @@ service cloud.firestore {
         && isManager()
         && isValidPartnerLicense(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().managedBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdAt == existing().createdAt));
+        && tsOk()
+        && (resource != null || incoming().managedBy == request.auth.uid);
       allow delete: if isManager();
     }
 
@@ -2973,8 +2996,7 @@ service cloud.firestore {
         && isManager()
         && isValidExternalApiKey(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
+        && tsOwnerOk('createdBy');
     }
 
     // Outbound HTTPS Webhook Endpoints (Manager Portal only)
@@ -2984,8 +3006,7 @@ service cloud.firestore {
         && isManager()
         && isValidWebhookEndpoint(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
+        && tsOwnerOk('createdBy');
     }
 
     // Outbound Webhook Delivery Telemetry Logs (Manager Portal only)
@@ -3006,8 +3027,7 @@ service cloud.firestore {
         && isManager()
         && isValidErpConnector(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt));
+        && tsOwnerOk('createdBy');
     }
 
     // Immutable ERP/HR/CRM Synchronization Run Audit Trail (Manager Portal only)
@@ -3028,8 +3048,8 @@ service cloud.firestore {
         && isManager()
         && isValidBusinessLedgerEntry(incoming())
         && incoming().updatedAt == request.time
-        && ((resource == null && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time)
-          || (resource != null && incoming().createdAt == existing().createdAt));
+        && tsOk()
+        && (resource != null || incoming().createdBy == request.auth.uid);
     }
 
     // 7-Step School Pilot CRM & Upgrade Pipeline (Manager full control; Campus Admin can read & submit LOCKED_FEATURE_UPGRADE requests)
@@ -3038,9 +3058,10 @@ service cloud.firestore {
       allow create, update: if isValidId(leadId)
         && isValidSchoolPilotLead(incoming())
         && incoming().updatedAt == request.time
+        && tsOk()
         && (
-          (resource == null && incoming().createdAt == request.time && ((isManager() && incoming().managedBy == request.auth.uid) || (isAdmin() && incoming().managedBy == request.auth.uid && incoming().source == 'LOCKED_FEATURE_UPGRADE' && incoming().stage == 'REQUESTED_DEMO')))
-          || (resource != null && isManager() && incoming().createdAt == existing().createdAt)
+          (resource == null && ((isManager() && incoming().managedBy == request.auth.uid) || (isAdmin() && incoming().managedBy == request.auth.uid && incoming().source == 'LOCKED_FEATURE_UPGRADE' && incoming().stage == 'REQUESTED_DEMO')))
+          || (resource != null && isManager())
         );
       allow delete: if isManager();
     }
@@ -3061,11 +3082,24 @@ service cloud.firestore {
       allow create, update: if isValidId(ticketId)
         && isValidCampusSupportTicket(incoming())
         && incoming().updatedAt == request.time
+        && tsOwnerOk('requesterUid')
         && (
-          (resource == null && isStaff() && incoming().requesterUid == request.auth.uid && incoming().status == 'OPEN' && incoming().createdAt == request.time)
-          || (resource != null && isManager() && incoming().requesterUid == existing().requesterUid && incoming().createdAt == existing().createdAt)
+          (resource == null && isStaff() && incoming().status == 'OPEN')
+          || (resource != null && isManager())
         );
       allow delete: if isManager() || (isOwner(existing().requesterUid) && existing().status == 'OPEN');
+    }
+
+    // Live App Releases, Update Alerts & Maintenance Notices (Signed-in read; Manager Portal publish/archive/delete)
+    match /appReleases/{releaseId} {
+      allow get: if isValidId(releaseId) && isSignedIn();
+      allow list: if isSignedIn() && (isManager() || resource.data.status == 'ACTIVE');
+      allow create, update: if isValidId(releaseId)
+        && isManager()
+        && isValidAppRelease(incoming())
+        && incoming().updatedAt == request.time
+        && tsOwnerOk('publishedBy');
+      allow delete: if isValidId(releaseId) && isManager();
     }
   }
 }

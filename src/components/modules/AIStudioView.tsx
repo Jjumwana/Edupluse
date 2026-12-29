@@ -1444,7 +1444,7 @@ export const AIStudioView: React.FC<
 
         {topBusy && (
           <div className="mt-3 flex items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-800 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
-            <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse dark:bg-blue-400" />
+            <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse motion-reduce:animate-none dark:bg-blue-400" />
             <span className="font-medium">
               {topMode === 'IMAGE_RASTER' ? 'Writing visual prompt & creating image...' : 'Writing answer...'}
             </span>
@@ -2686,7 +2686,15 @@ export const AIStudioView: React.FC<
                         onClick={() => setLightboxImg({ src: m.imageUrl!, title: 'Tutor Question Image' })}
                         className="mb-2 block overflow-hidden rounded-xl border border-white/20 bg-white"
                       >
-                        <img src={m.imageUrl} alt="Attached study visual" className="max-h-44 object-contain" />
+                        <img
+                          src={m.imageUrl}
+                          alt="Attached study visual"
+                          referrerPolicy="no-referrer"
+                          className="max-h-44 object-contain"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
                       </button>
                     )}
                     <div className="leading-relaxed">
@@ -2698,7 +2706,7 @@ export const AIStudioView: React.FC<
                             tutorBusy &&
                             idx === tutorMessages.length - 1 && (
                               <span className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse dark:bg-blue-400" />
+                                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse motion-reduce:animate-none dark:bg-blue-400" />
                                 <span>Writing answer...</span>
                               </span>
                             )

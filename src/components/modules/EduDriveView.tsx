@@ -47,6 +47,11 @@ import { createRecord, deleteRecord, updateRecord } from '../../lib/firestoreSer
 import { AttachedUploadItem, formatBytesLabel, processDeviceFile } from '../../lib/fileUpload';
 import { isVideoLikeUrl } from '../../lib/videoStudio';
 import {
+  InlineVideoPreviewCard,
+  isAttachedItemVideo,
+  isPreviewableVideoUrl,
+} from '../VideoPreviewInline';
+import {
   computeSha256Hex,
   createZipBundleFromEntries,
   dataUrlToArrayBuffer,
@@ -411,6 +416,15 @@ export const EduDriveView: React.FC<
   const [resVisibility, setResVisibility] = useState<DriveResource['visibility']>('CLASS');
   const [resSummary, setResSummary] = useState('');
   const [attachedUpload, setAttachedUpload] = useState<AttachedUploadItem | null>(null);
+  const [insertedDocVideo, setInsertedDocVideo] = useState<{
+    title: string;
+    url?: string;
+    dataUrl?: string;
+    localBlobKey?: string;
+    mimeType: string;
+    sizeBytes?: number;
+    sizeLabel?: string;
+  } | null>(null);
   const [resPageBg, setResPageBg] = useState('#FFFFFF');
   const [savingResource, setSavingResource] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -1130,11 +1144,22 @@ export const EduDriveView: React.FC<
         maxTextChars: 4800,
       });
       const src = processed.dataUrl || processed.url || '';
+      if (kind === 'video') {
+        setInsertedDocVideo({
+          title: processed.name,
+          url: processed.url,
+          dataUrl: processed.dataUrl,
+          localBlobKey: processed.localBlobKey,
+          mimeType: processed.mimeType || 'video/mp4',
+          sizeBytes: processed.sizeBytes,
+          sizeLabel: processed.sizeLabel,
+        });
+      }
       if (!src) {
         notify(
           kind === 'image'
             ? 'Image was too large to inline safely; try a smaller PNG/JPG/WebP.'
-            : 'Video exceeds inline preview size (keep under 175 KB for doc embed, or upload directly as a standalone VIDEO file).',
+            : 'Previewing video from local vault. Keep under 175 KB to also embed inline inside HTML document markup.',
           'info'
         );
         return;
@@ -1267,6 +1292,7 @@ export const EduDriveView: React.FC<
       setResSummary('');
       setResPageBg('#FFFFFF');
       setAttachedUpload(null);
+      setInsertedDocVideo(null);
       setShowResourceForm(false);
       await refreshVaultStats();
       notify('Published resource to Hope Drive.', 'success');
@@ -2903,7 +2929,57 @@ export const EduDriveView: React.FC<
                   placeholder="File summary, lecture notes, HTML body, or embedded media markup..."
                   className={`sm:col-span-3 ${inputCls}`}
                 />
-                {attachedUpload && (
+                {insertedDocVideo && (
+                  <div className="sm:col-span-3">
+                    <InlineVideoPreviewCard
+                      title={insertedDocVideo.title}
+                      url={insertedDocVideo.url}
+                      dataUrl={insertedDocVideo.dataUrl}
+                      localBlobKey={insertedDocVideo.localBlobKey}
+                      mimeType={insertedDocVideo.mimeType}
+                      sizeBytes={insertedDocVideo.sizeBytes}
+                      sizeLabel={insertedDocVideo.sizeLabel}
+                      sourceLabel="Inserted Document Video"
+                      maxVideoHeightClass="max-h-[240px]"
+                      onRemove={() => setInsertedDocVideo(null)}
+                    />
+                  </div>
+                )}
+                {(isAttachedItemVideo(attachedUpload) ||
+                  (resFileType === 'VIDEO' && (Boolean(resLocalBlobKey) || Boolean(resDriveFileId))) ||
+                  isPreviewableVideoUrl(resUrl)) && (
+                  <div className="sm:col-span-3">
+                    <InlineVideoPreviewCard
+                      title={resTitle.trim() || attachedUpload?.name || 'Video Preview'}
+                      url={resUrl || attachedUpload?.url}
+                      dataUrl={attachedUpload?.dataUrl}
+                      driveFileId={resDriveFileId || attachedUpload?.driveFileId}
+                      localBlobKey={resLocalBlobKey || attachedUpload?.localBlobKey}
+                      mimeType={resMimeType || attachedUpload?.mimeType || 'video/mp4'}
+                      sizeBytes={resSizeBytes || attachedUpload?.sizeBytes}
+                      sizeLabel={attachedUpload?.sizeLabel || resSizeLabel}
+                      sourceLabel={
+                        attachedUpload?.source === 'DRIVE' || resDriveFileId
+                          ? 'Google Drive Video'
+                          : resLocalBlobKey || attachedUpload?.localBlobKey
+                            ? 'Local Vault Video'
+                            : undefined
+                      }
+                      maxVideoHeightClass="max-h-[260px]"
+                      onRemove={
+                        attachedUpload || resLocalBlobKey || resDriveFileId
+                          ? () => {
+                              setAttachedUpload(null);
+                              setResLocalBlobKey('');
+                              setResDriveFileId('');
+                              setResUrl('');
+                            }
+                          : () => setResUrl('')
+                      }
+                    />
+                  </div>
+                )}
+                {attachedUpload && !isAttachedItemVideo(attachedUpload) && (
                   <div className="sm:col-span-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                     Ready: <strong>{attachedUpload.name}</strong> ({attachedUpload.sizeLabel})
                     {attachedUpload.localBlobKey ? ' · Stored in local binary vault' : ''}

@@ -11,6 +11,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  limit,
   onSnapshot,
   query,
   QueryConstraint,
@@ -30,9 +31,12 @@ import {
   handleFirestoreError,
   isAllowedSchoolEmail,
   isAuthorizedTestEmail,
+  isFirestoreAssertionError,
   isFirestoreOfflineError,
   OperationType,
+  recoverFromFirestoreAssertion,
   refreshServerAuthContext,
+  writeCachedUserProfile,
 } from './firebase';
 import { clearEntireHopeDriveVault } from './hopeDriveVault';
 import { APP_VERSION, markFactoryResetBannerPending } from './appVersion';
@@ -157,6 +161,23 @@ export function recordListenerHealth(record: ListenerHealthRecord): void {
   listenerHealthSubscribers.forEach((fn) => fn(snapshot));
 }
 
+const LARGE_COLLECTION_LIMIT_OVERRIDES: Record<string, number> = {
+  users: 500,
+  enrollments: 600,
+  attendanceRecords: 600,
+  grades: 600,
+  submissions: 500,
+  auditLogs: 250,
+  attendanceAuditLogs: 200,
+  moderationLogs: 200,
+  classMessages: 250,
+  notifications: 150,
+  webhookDeliveries: 200,
+  erpSyncJobs: 200,
+  workflowRuns: 200,
+};
+const DEFAULT_SUBSCRIPTION_LIMIT = 300;
+
 export function subscribeCollection<T extends object>(
   collectionName: string,
   constraints: QueryConstraint[],
@@ -164,7 +185,13 @@ export function subscribeCollection<T extends object>(
   onError?: (error: unknown) => void
 ): () => void {
   const ref = collection(db, collectionName);
-  const q = constraints.length > 0 ? query(ref, ...constraints) : ref;
+  const hasExplicitLimit = constraints.some(
+    (c) => (c as { type?: string } | null)?.type === 'limit' || (c as { type?: string } | null)?.type === 'limitToLast'
+  );
+  const effectiveConstraints = hasExplicitLimit
+    ? constraints
+    : [...constraints, limit(LARGE_COLLECTION_LIMIT_OVERRIDES[collectionName] ?? DEFAULT_SUBSCRIPTION_LIMIT)];
+  const q = query(ref, ...effectiveConstraints);
   return onSnapshot(
     q,
     (snapshot) => {
@@ -181,6 +208,10 @@ export function subscribeCollection<T extends object>(
       onData(items);
     },
     (error) => {
+      if (isFirestoreAssertionError(error)) {
+        recoverFromFirestoreAssertion(error);
+        return;
+      }
       const msg = error instanceof Error ? error.message : String(error);
       const offline = isFirestoreOfflineError(error);
       const prev = listenerHealthMap.get(collectionName);
@@ -332,13 +363,12 @@ const ADMIN_PREFIX_RE = /^(admin|administrator|principal|head|dean|director|regi
 
 async function getDocWithOfflineRetry(
   ref: DocumentReference,
-  maxAttempts = 3
+  maxAttempts = 2
 ): Promise<DocumentSnapshot> {
   let lastError: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       if (attempt > 0) {
-        await enableNetwork(db).catch(() => {});
         return await getDocFromServer(ref);
       }
       return await getDoc(ref);
@@ -351,7 +381,7 @@ async function getDocWithOfflineRetry(
         throw error;
       }
       await enableNetwork(db).catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 550 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 350));
     }
   }
   throw lastError;
@@ -364,22 +394,81 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
     throw new Error(`Invalid verified school email: ${email}`);
   }
 
-  await enableNetwork(db).catch(() => {});
-  const detected = await extractVerifiedTokenIdentity(authUser);
-  const authorizedTestUser = await isAuthorizedTestEmail(email);
-  let hasTrustedItMarker = false;
-  try {
-    const trustedSnap = await getDoc(doc(db, 'trustedIts', uid));
-    hasTrustedItMarker = trustedSnap.exists();
-  } catch {
-    hasTrustedItMarker = false;
+  const cacheAndReturn = (profile: UserProfile): UserProfile => {
+    writeCachedUserProfile(profile);
+    return profile;
+  };
+
+  const userRef = doc(db, 'users', uid);
+
+  // Parallelize all independent identity & profile lookups instead of running serially
+  const [detectedRes, authTestRes, trustedItRes, parentRes, userSnapRes] = await Promise.allSettled([
+    extractVerifiedTokenIdentity(authUser),
+    isAuthorizedTestEmail(email),
+    getDoc(doc(db, 'trustedIts', uid)),
+    (async () => {
+      const hash = await sha256Hex(email);
+      const snap = await getDoc(doc(db, 'parentEnrollments', hash));
+      return {
+        hash,
+        enrollment: snap.exists()
+          ? ({ ...(snap.data() as ParentEnrollment), id: snap.id } as ParentEnrollment)
+          : null,
+      };
+    })(),
+    getDocWithOfflineRetry(userRef),
+  ]);
+
+  const detected =
+    detectedRes.status === 'fulfilled'
+      ? detectedRes.value
+      : await extractVerifiedTokenIdentity(authUser);
+  const authorizedTestUser = authTestRes.status === 'fulfilled' ? authTestRes.value : false;
+  const hasTrustedItMarker =
+    trustedItRes.status === 'fulfilled' ? trustedItRes.value.exists() : false;
+
+  const parentEmailHash = parentRes.status === 'fulfilled' ? parentRes.value.hash : '';
+  const parentEnrollment = parentRes.status === 'fulfilled' ? parentRes.value.enrollment : null;
+  const hasActiveParentEnrollment =
+    parentEnrollment !== null &&
+    parentEnrollment.status === 'ACTIVE' &&
+    Array.isArray(parentEnrollment.linkedStudentIds);
+
+  let existingSnap: DocumentSnapshot;
+  if (userSnapRes.status === 'fulfilled') {
+    existingSnap = userSnapRes.value;
+  } else {
+    const error = userSnapRes.reason;
+    const code = (error as { code?: string } | null)?.code || '';
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
+      try {
+        await authUser.getIdToken(true);
+        await enableNetwork(db).catch(() => {});
+        existingSnap = await getDocFromServer(userRef);
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.GET, `users/${uid}`);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    }
   }
 
+  const existingDataOrNull = existingSnap.exists() ? (existingSnap.data() as UserProfile) : null;
+  const personalEmail = isPersonalDomain(detected.orgDomain);
+  const needsSchoolLookup =
+    !authorizedTestUser &&
+    (!existingDataOrNull ||
+      (!existingDataOrNull.schoolId &&
+        existingDataOrNull.role !== 'MANAGER' &&
+        !hasTrustedItMarker &&
+        !hasActiveParentEnrollment));
+
   let availableSchools: School[] = [];
-  if (!authorizedTestUser) {
+  if (needsSchoolLookup) {
     try {
       const schoolsSnap = await getDocs(
-        query(collection(db, 'schools'), where('status', 'in', ['ACTIVE', 'PARTNER', 'ARCHIVED']))
+        query(collection(db, 'schools'), where('status', 'in', ['ACTIVE', 'PARTNER', 'ARCHIVED']), limit(100))
       );
       availableSchools = schoolsSnap.docs.map((d) => ({ ...(d.data() as School), id: d.id }));
     } catch {
@@ -390,10 +479,9 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
   let resolvedMatchedSchool = authorizedTestUser
     ? undefined
     : matchSchoolPolicy(detected.orgDomain, availableSchools, undefined, false);
-  const personalEmail = isPersonalDomain(detected.orgDomain);
   let detectedInstitution: DetectedDomainInstitution | null = null;
 
-  if (!authorizedTestUser && !resolvedMatchedSchool && !personalEmail) {
+  if (needsSchoolLookup && !resolvedMatchedSchool && !personalEmail) {
     try {
       const pendingRaw =
         typeof window !== 'undefined' ? window.sessionStorage.getItem('edupulse_pending_org_hint') : null;
@@ -409,7 +497,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
 
     if (!detectedInstitution) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
+      const timer = setTimeout(() => controller.abort(), 2000);
       try {
         const res = await fetch('/api/schools/detect-domain', {
           method: 'POST',
@@ -506,54 +594,20 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
   }
 
   const matchedSchool = resolvedMatchedSchool;
-  const trustedDomainMatched =
-    isTrustedInstitutionalDomain(detected.orgDomain, [
-      ...availableSchools,
-      ...(matchedSchool ? [matchedSchool] : []),
-    ]) || Boolean(detectedInstitution?.trustedDomainEligible);
+  const trustedDomainMatched = needsSchoolLookup
+    ? isTrustedInstitutionalDomain(detected.orgDomain, [
+        ...availableSchools,
+        ...(matchedSchool ? [matchedSchool] : []),
+      ]) || Boolean(detectedInstitution?.trustedDomainEligible)
+    : Boolean(existingDataOrNull?.trustedDomainMatched);
 
   const policyStatusReason = matchedSchool
     ? `Always-Active Verified Policy · Matched ${matchedSchool.name} (${detected.accountKind})`
-    : `Always-Active Verified Policy · ${detected.accountKind} (${detected.orgDomain})`;
+    : existingDataOrNull?.policyStatusReason ||
+      `Always-Active Verified Policy · ${detected.accountKind} (${detected.orgDomain})`;
 
-  let parentEnrollment: ParentEnrollment | null = null;
-  let parentEmailHash = '';
-  try {
-    parentEmailHash = await sha256Hex(email);
-    const parentSnap = await getDoc(doc(db, 'parentEnrollments', parentEmailHash));
-    if (parentSnap.exists()) {
-      parentEnrollment = { ...(parentSnap.data() as ParentEnrollment), id: parentSnap.id };
-    }
-  } catch {
-    parentEnrollment = null;
-  }
-  const hasActiveParentEnrollment =
-    parentEnrollment !== null &&
-    parentEnrollment.status === 'ACTIVE' &&
-    Array.isArray(parentEnrollment.linkedStudentIds);
-
-  const userRef = doc(db, 'users', uid);
-  let existingSnap: DocumentSnapshot;
-  try {
-    existingSnap = await getDocWithOfflineRetry(userRef);
-  } catch (error: unknown) {
-    const code = (error as { code?: string } | null)?.code || '';
-    const msg = error instanceof Error ? error.message : String(error || '');
-    if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
-      try {
-        await authUser.getIdToken(true);
-        await enableNetwork(db).catch(() => {});
-        existingSnap = await getDocFromServer(userRef);
-      } catch (retryError) {
-        handleFirestoreError(retryError, OperationType.GET, `users/${uid}`);
-      }
-    } else {
-      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-    }
-  }
-
-  if (existingSnap.exists()) {
-    const existingData = existingSnap.data() as UserProfile;
+  if (existingSnap.exists() && existingDataOrNull) {
+    const existingData = existingDataOrNull;
 
     if (
         hasActiveParentEnrollment &&
@@ -588,7 +642,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
             updatedAt: serverTimestamp(),
           };
           await updateDoc(userRef, parentPatch).catch(() => {});
-          return {
+          return cacheAndReturn({
             ...existingData,
             role: 'PARENT',
             parentEnrollmentId: parentEmailHash,
@@ -600,9 +654,9 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
             homeAccountMode: true,
             verificationSource: 'ADMIN_ASSIGNED',
             policyStatusReason: `Admin-Enrolled Parent Home Account · ${parentEnrollment.schoolName}`,
-          };
+          });
         }
-        return existingData;
+        return cacheAndReturn(existingData);
       }
 
       if (existingData.role === 'PARENT' && !hasActiveParentEnrollment) {
@@ -616,7 +670,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
           updatedAt: serverTimestamp(),
         };
         await updateDoc(userRef, revokePatch).catch(() => {});
-        return {
+        return cacheAndReturn({
           ...existingData,
           role: 'STUDENT',
           parentVerifiedByAdmin: false,
@@ -624,7 +678,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
           schoolAccountVerified: true,
           homeAccountMode: false,
           policyStatusReason: 'Parent enrollment revoked or inactive.',
-        };
+        });
       }
 
       const isManagerProfile =
@@ -634,64 +688,75 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
       const needsPhotoSync = Boolean(freshPhotoUrl && existingData.photoURL !== freshPhotoUrl);
 
       if (isManagerProfile) {
-        try {
-          const adminMarkerRef = doc(db, 'admins', uid);
-          const adminMarkerSnap = await getDoc(adminMarkerRef);
-          if (!adminMarkerSnap.exists()) {
-            await setDoc(adminMarkerRef, {
-              uid,
-              email,
-              grantedBy: uid,
-              createdAt: serverTimestamp(),
-            });
+        const needsManagerPatch =
+          existingData.role !== 'MANAGER' || existingData.status !== 'ACTIVE' || needsPhotoSync;
+        const resolvedManager: UserProfile = needsManagerPatch
+          ? {
+              ...existingData,
+              role: 'MANAGER',
+              status: 'ACTIVE',
+              ...(needsPhotoSync ? { photoURL: freshPhotoUrl } : {}),
+            }
+          : existingData;
+
+        // Reconcile admin/trustedIt markers and photo URL in background so sign-in returns immediately
+        void (async () => {
+          try {
+            const adminMarkerRef = doc(db, 'admins', uid);
+            const adminMarkerSnap = await getDoc(adminMarkerRef);
+            if (!adminMarkerSnap.exists()) {
+              await setDoc(adminMarkerRef, {
+                uid,
+                email,
+                grantedBy: uid,
+                createdAt: serverTimestamp(),
+              });
+            }
+            if (!hasTrustedItMarker && authorizedTestUser) {
+              await setDoc(doc(db, 'trustedIts', uid), {
+                uid,
+                email,
+                displayName: existingData.displayName || 'Primary Manager',
+                designation: 'PRIMARY_ADMIN',
+                grantedBy: uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            if (needsManagerPatch) {
+              const managerPatch: Record<string, unknown> = {
+                role: 'MANAGER',
+                status: 'ACTIVE',
+                updatedAt: serverTimestamp(),
+              };
+              if (needsPhotoSync) managerPatch.photoURL = freshPhotoUrl;
+              await updateDoc(userRef, managerPatch).catch(() => {});
+            }
+          } catch {
+            // Non-blocking sync; rules also grant primary bootstrap admin access
           }
-          if (!hasTrustedItMarker && authorizedTestUser) {
-            await setDoc(doc(db, 'trustedIts', uid), {
-              uid,
-              email,
-              displayName: existingData.displayName || 'Primary Manager',
-              designation: 'PRIMARY_ADMIN',
-              grantedBy: uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch {
-          // Non-blocking sync; rules also grant primary bootstrap admin access
-        }
-        if (existingData.role !== 'MANAGER' || existingData.status !== 'ACTIVE' || needsPhotoSync) {
-          const managerPatch: Record<string, unknown> = {
-            role: 'MANAGER',
-            status: 'ACTIVE',
-            updatedAt: serverTimestamp(),
-          };
-          if (needsPhotoSync) managerPatch.photoURL = freshPhotoUrl;
-          await updateDoc(userRef, managerPatch).catch(() => {});
-          return {
-            ...existingData,
-            role: 'MANAGER',
-            status: 'ACTIVE',
-            ...(needsPhotoSync ? { photoURL: freshPhotoUrl } : {}),
-          };
-        }
-        return existingData;
+        })();
+
+        return cacheAndReturn(resolvedManager);
       }
 
       if (existingData.role === 'ADMINISTRATOR') {
-        try {
-          const adminMarkerRef = doc(db, 'admins', uid);
-          const adminMarkerSnap = await getDoc(adminMarkerRef);
-          if (!adminMarkerSnap.exists()) {
-            await setDoc(adminMarkerRef, {
-              uid,
-              email,
-              grantedBy: uid,
-              createdAt: serverTimestamp(),
-            });
+        void (async () => {
+          try {
+            const adminMarkerRef = doc(db, 'admins', uid);
+            const adminMarkerSnap = await getDoc(adminMarkerRef);
+            if (!adminMarkerSnap.exists()) {
+              await setDoc(adminMarkerRef, {
+                uid,
+                email,
+                grantedBy: uid,
+                createdAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-blocking marker sync
           }
-        } catch {
-          // Non-blocking marker sync
-        }
+        })();
       }
 
       const expectedSchoolVerified = true;
@@ -733,7 +798,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
           patch.schoolName = matchedSchool.name;
         }
         await updateDoc(userRef, patch).catch(() => {});
-        return {
+        return cacheAndReturn({
           ...existingData,
           ...(needsPhotoSync ? { photoURL: freshPhotoUrl } : {}),
           authProvider: detected.authProvider,
@@ -748,9 +813,9 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
           schoolName: existingData.schoolName || matchedSchool?.name,
           policyMatchedSchoolId: existingData.policyMatchedSchoolId || matchedSchool?.id,
           policyStatusReason: existingData.policyStatusReason || policyStatusReason,
-        };
+        });
       }
-      return existingData;
+      return cacheAndReturn(existingData);
     }
 
   // Check if inter-school governance has not yet been bootstrapped or primary admin is signing in
@@ -828,7 +893,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
         });
       }
       await batch.commit();
-      return managerProfile;
+      return cacheAndReturn(managerProfile);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
     }
@@ -869,7 +934,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return parentProfile;
+      return cacheAndReturn(parentProfile);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
     }
@@ -910,7 +975,7 @@ export async function ensureSchoolUserProfile(authUser: User): Promise<UserProfi
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return studentProfile;
+    return cacheAndReturn(studentProfile);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
   }
@@ -1972,7 +2037,7 @@ export async function upsertAIPrivilege(
 }
 
 export async function ensureDefaultPartnerSchool(adminUser: UserProfile): Promise<School> {
-  const existingSchoolsSnap = await getDocs(collection(db, 'schools'));
+  const existingSchoolsSnap = await getDocs(query(collection(db, 'schools'), limit(1)));
   const firstDoc = existingSchoolsSnap.docs[0];
   if (firstDoc) {
     return { ...(firstDoc.data() as Omit<School, 'id'>), id: firstDoc.id };
@@ -2213,6 +2278,10 @@ export function subscribeArcadeProfile(
       callback({ id: snap.id, ...(snap.data() as Omit<ArcadeProfile, 'id'>) });
     },
     (error) => {
+      if (isFirestoreAssertionError(error)) {
+        recoverFromFirestoreAssertion(error);
+        return;
+      }
       handleFirestoreError(error, OperationType.GET, `arcadeProfiles/${uid}`);
     }
   );
@@ -2554,6 +2623,10 @@ export function subscribeDriveNetworkItems(
       onData(items);
     },
     (error) => {
+      if (isFirestoreAssertionError(error)) {
+        recoverFromFirestoreAssertion(error);
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, `driveNetworks/${networkId}/items`);
     }
   );

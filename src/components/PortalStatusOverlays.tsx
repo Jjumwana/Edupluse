@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   Building2,
@@ -27,7 +27,6 @@ import {
   usePortalOverlayState,
 } from '../lib/portalActivityBus';
 import { UserProfile, UserRole } from '../types/academic';
-import { EduPulseSealLoader } from './EduPulseSealLoader';
 
 export const WELCOME_COMMUNITY_ALEGRIA_SRC = '/src/assets/images/welcome_community_alegria_1796921314020.jpg';
 export const EDUPULSE_LOADING_VIDEO_SRC = BRAND_LOADING_VIDEO_SRC;
@@ -37,61 +36,37 @@ export const EduPulseVideoLoaderOverlay: React.FC<{
   forceVisible?: boolean;
   label?: string;
   subtitle?: string;
-}> = ({ forceVisible = false, label, subtitle }) => {
+}> = ({ forceVisible = false, label }) => {
   const overlay = usePortalOverlayState();
-  const visible = forceVisible || overlay.showVideoLoader;
-  const [elapsedSec, setElapsedSec] = useState(0);
-
-  useEffect(() => {
-    if (!visible) {
-      setElapsedSec(0);
-      return;
-    }
-    const baseTime = overlay.loaderStartedAt || Date.now();
-    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - baseTime) / 1000)));
-    tick();
-    const timer = window.setInterval(tick, 500);
-    return () => window.clearInterval(timer);
-  }, [visible, overlay.loaderStartedAt]);
+  const visible = forceVisible || overlay.showProgressBar || overlay.showVideoLoader;
 
   if (!visible) return null;
 
   const activeTitle =
     label ||
     (overlay.authPending
-      ? 'Verifying Role & Campus Identity'
-      : overlay.activeRequestLabel || 'Processing EduPulse Request');
+      ? overlay.authLabel || 'Verifying session...'
+      : overlay.activeRequestLabel || 'Syncing...');
 
-  const activeSubtitle =
-    subtitle ||
-    (overlay.authPending
-      ? 'Checking your institution domain, active role permissions, and synced workspace profile.'
-      : 'Syncing campus records and fast AI services. Please wait a moment...');
+  const showCompactCaption = Boolean(forceVisible || overlay.authPending);
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role="progressbar"
+      aria-label={activeTitle}
       aria-busy="true"
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-md"
+      className="pointer-events-none fixed inset-x-0 top-0 z-[90]"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700/80 dark:bg-slate-900">
-        <div className="border-b border-slate-100 p-3 dark:border-slate-800">
-          <EduPulseSealLoader
-            size="lg"
-            showWordmark
-            elapsedSec={elapsedSec}
-            className="min-h-[210px] w-full border border-slate-200/70 dark:border-slate-800"
-          />
-        </div>
-
-        <div className="px-6 pb-6 pt-4 text-center">
-          <h3 className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
-            {activeTitle}
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{activeSubtitle}</p>
-        </div>
+      <div className="edupulse-progress-track h-[3px] w-full rounded-none bg-blue-600/15 dark:bg-blue-400/20">
+        <div className="edupulse-progress-bar rounded-none" />
       </div>
+      {showCompactCaption && (
+        <div className="flex justify-end px-3 pt-2 sm:px-4">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-xs backdrop-blur-xs dark:border-slate-700/80 dark:bg-slate-900/95 dark:text-slate-200">
+            <span className="max-w-[260px] truncate">{activeTitle}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

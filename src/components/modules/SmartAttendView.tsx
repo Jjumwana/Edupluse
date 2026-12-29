@@ -1793,7 +1793,7 @@ export const SmartAttendView: React.FC<
 
             {scanningPhoto && (
               <div className="mt-3 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-800 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
-                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse dark:bg-blue-400" />
+                <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse motion-reduce:animate-none dark:bg-blue-400" />
                 <span>Reading QR code from image...</span>
               </div>
             )}

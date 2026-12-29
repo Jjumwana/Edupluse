@@ -25,6 +25,7 @@ import {
   submitFeePaymentReference,
 } from '../../lib/firestoreService';
 import { enqueueOfflineMutation } from '../../lib/offlineSyncEngine';
+import { toSafeExternalUrl } from '../../lib/urlSafety';
 import { ModuleContextProps } from '../../lib/roleTheme';
 import {
   BusinessSetupConfig,
@@ -396,7 +397,10 @@ export const TuitionAndFeesView: React.FC<
         body: JSON.stringify({
           invoiceId: gatewayTarget.id,
           provider: gatewaySession.provider,
+          sessionId: gatewaySession.sessionId,
           verificationToken: gatewaySession.verificationToken,
+          expectedAmount: gatewaySession.amount,
+          expectedCurrency: gatewaySession.currency,
         }),
       });
       const data = await res.json();
@@ -909,7 +913,7 @@ export const TuitionAndFeesView: React.FC<
       ) : (
         <div className="glass-card overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[760px] text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Student &amp; Term</th>
@@ -1380,11 +1384,11 @@ export const TuitionAndFeesView: React.FC<
                   )}
                 </div>
 
-                {gatewaySession.mode === 'LIVE_PROCESSOR' && gatewaySession.checkoutUrl ? (
+                {gatewaySession.mode === 'LIVE_PROCESSOR' && toSafeExternalUrl(gatewaySession.checkoutUrl) ? (
                   <a
-                    href={gatewaySession.checkoutUrl}
+                    href={toSafeExternalUrl(gatewaySession.checkoutUrl)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white ${palette.primaryBg}`}
                   >
                     <ExternalLink className="h-3.5 w-3.5" />

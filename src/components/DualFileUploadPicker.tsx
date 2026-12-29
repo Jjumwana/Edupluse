@@ -4,6 +4,7 @@ import { connectWorkspaceScopes, getWorkspaceAccessToken } from '../lib/firebase
 import { AttachedUploadItem, detectDriveFileType, processDeviceFile } from '../lib/fileUpload';
 import { openGoogleDrivePicker, uploadBinaryToGoogleDrive } from '../lib/workspace';
 import { ImageLightboxModal } from './ImageLightboxModal';
+import { InlineVideoPreviewCard, isAttachedItemVideo } from './VideoPreviewInline';
 
 export const DualFileUploadPicker: React.FC<{
   value: AttachedUploadItem | null;
@@ -21,7 +22,7 @@ export const DualFileUploadPicker: React.FC<{
   onChange,
   notify,
   driveMode = 'all',
-  accept = '.pdf,.doc,.docx,.txt,.md,.csv,.tsv,.xlsx,.xls,.xlsm,.ods,.json,.form.json,.ppt,.pptx,.html,.htm,.zip,.png,.jpg,.jpeg,.webp,.gif,.ts,.tsx,.py',
+  accept = '.pdf,.doc,.docx,.txt,.md,.csv,.tsv,.xlsx,.xls,.xlsm,.ods,.json,.form.json,.ppt,.pptx,.html,.htm,.zip,.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.m4v,.ogv,video/*,.ts,.tsx,.py',
   deviceLabel = 'Upload from Device',
   driveLabel = 'Choose from Google Drive',
   allowSaveDeviceCopyToDrive = true,
@@ -43,6 +44,7 @@ export const DualFileUploadPicker: React.FC<{
         (value.fileType === 'IMAGE' && value.url && /\.(png|jpe?g|webp|gif)(\?|$)/i.test(value.url))
       ? value.url
       : '');
+  const isVideoAttachment = isAttachedItemVideo(value);
 
   const handleDeviceSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -181,7 +183,42 @@ export const DualFileUploadPicker: React.FC<{
         </button>
       </div>
 
-      {value && (
+      {value && isVideoAttachment && (
+        <InlineVideoPreviewCard
+          title={value.name}
+          url={value.url}
+          dataUrl={value.dataUrl}
+          driveFileId={value.driveFileId}
+          localBlobKey={value.localBlobKey}
+          file={value.source === 'DEVICE' ? lastDeviceFileRef.current : null}
+          mimeType={value.mimeType}
+          sizeBytes={value.sizeBytes}
+          sizeLabel={value.sizeLabel}
+          sourceLabel={value.source === 'DRIVE' ? 'Google Drive Video' : 'Device Video'}
+          onRemove={() => {
+            lastDeviceFileRef.current = null;
+            onChange(null);
+          }}
+          extraActions={
+            allowSaveDeviceCopyToDrive &&
+            value.source === 'DEVICE' &&
+            lastDeviceFileRef.current &&
+            !value.driveFileId ? (
+              <button
+                type="button"
+                disabled={pushingToDrive}
+                onClick={handlePushDeviceFileToDrive}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <UploadCloud className="h-3 w-3 text-blue-600" />
+                <span>{pushingToDrive ? 'Saving...' : 'Save to Drive'}</span>
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {value && !isVideoAttachment && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950/60">
           <div className="flex min-w-0 items-center gap-2.5">
             {imagePreviewSrc ? (

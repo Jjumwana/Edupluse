@@ -815,46 +815,76 @@ export function sanitizeRenderedHtmlRich(rawHtml: string): SanitizedHtmlResult {
   try {
     const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
     doc
-      .querySelectorAll('script, iframe, object, embed, form, meta, foreignObject, link[rel="import"], base')
+      .querySelectorAll(
+        'script, iframe, object, embed, form, input, button, textarea, select, option, meta, link, base, template, noscript, marquee, svg, math, foreignObject'
+      )
       .forEach((el) => el.remove());
+
     doc.querySelectorAll('*').forEach((el) => {
+      const tag = el.tagName.toLowerCase();
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
         const rawVal = attr.value.trim();
-        const normalizedUri = rawVal.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-        let decodedSvgCheck = normalizedUri;
-        if (normalizedUri.startsWith('data:image/svg+xml')) {
-          try {
-            decodedSvgCheck = decodeURIComponent(rawVal);
-          } catch {
-            decodedSvgCheck = rawVal;
-          }
-        }
-        if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'action') {
-          el.removeAttribute(attr.name);
-        } else if (
-          (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'poster') &&
-          (normalizedUri.startsWith('javascript:') ||
-            normalizedUri.startsWith('vbscript:') ||
-            normalizedUri.startsWith('data:text/html') ||
-            (normalizedUri.startsWith('data:image/svg+xml') &&
-              /<script|foreignobject|onload=|onerror=/i.test(decodedSvgCheck)))
+        // eslint-disable-next-line no-control-regex
+        const normalizedUri = rawVal.replace(/[\u0000-\u0020\u007f]+/g, '').toLowerCase();
+
+        if (
+          name.startsWith('on') ||
+          name === 'srcdoc' ||
+          name === 'formaction' ||
+          name === 'action' ||
+          name === 'srcset' ||
+          name === 'ping' ||
+          name === 'autofocus' ||
+          name === 'background'
         ) {
           el.removeAttribute(attr.name);
+        } else if (name === 'href' || name === 'xlink:href') {
+          const isAnchor = normalizedUri.startsWith('#') || (rawVal.startsWith('/') && !rawVal.startsWith('//'));
+          const isSafeScheme =
+            normalizedUri.startsWith('https:') ||
+            normalizedUri.startsWith('http:') ||
+            normalizedUri.startsWith('mailto:') ||
+            normalizedUri.startsWith('tel:');
+          if (!isAnchor && !isSafeScheme) {
+            el.removeAttribute(attr.name);
+          } else if (tag === 'a' && (normalizedUri.startsWith('https:') || normalizedUri.startsWith('http:'))) {
+            el.setAttribute('rel', 'noopener noreferrer');
+            el.setAttribute('target', '_blank');
+          }
+        } else if (name === 'src' || name === 'poster' || name === 'data') {
+          const isRelative = rawVal.startsWith('/') && !rawVal.startsWith('//');
+          const isHttp = normalizedUri.startsWith('https:') || normalizedUri.startsWith('http:');
+          const isSafeRasterData = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i.test(
+            rawVal.replace(/\s+/g, '')
+          );
+          if (!isRelative && !isHttp && !isSafeRasterData) {
+            el.removeAttribute(attr.name);
+          }
         } else if (name === 'style') {
           const cleanStyle = rawVal
             .replace(/expression\s*\(/gi, 'blocked(')
-            .replace(/url\s*\(\s*['"]?\s*(?:javascript|vbscript|data:text\/html)/gi, 'url(blocked:');
+            .replace(/@import\b/gi, 'blocked-import')
+            .replace(/url\s*\(\s*(['"]?)(.*?)\1\s*\)/gi, (_m, _q, inner: string) => {
+              const target = (inner || '').trim();
+              if (
+                /^https?:\/\//i.test(target) ||
+                /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i.test(target.replace(/\s+/g, ''))
+              ) {
+                return `url("${target.replace(/"/g, '%22')}")`;
+              }
+              return 'none';
+            });
           if (cleanStyle !== rawVal) {
             el.setAttribute(attr.name, cleanStyle);
           }
         }
       }
-      if (el.tagName.toLowerCase() === 'video') {
+      if (tag === 'video') {
         el.setAttribute('controls', '');
         el.setAttribute('playsinline', '');
       }
-      if (el.tagName.toLowerCase() === 'img') {
+      if (tag === 'img') {
         el.setAttribute('referrerpolicy', 'no-referrer');
         el.setAttribute('loading', 'lazy');
       }
@@ -1920,7 +1950,8 @@ export function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
 
 export function extractHtmlHeadings(html: string): { html: string; headings: DocHeadingItem[] } {
   try {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const safeHtml = sanitizeRenderedHtmlRich(html).html;
+    const doc = new DOMParser().parseFromString(safeHtml, 'text/html');
     const headings: DocHeadingItem[] = [];
     let idx = 0;
     doc.querySelectorAll('h1, h2, h3, h4').forEach((el) => {
@@ -1934,7 +1965,7 @@ export function extractHtmlHeadings(html: string): { html: string; headings: Doc
     });
     return { html: doc.body.innerHTML, headings };
   } catch {
-    return { html, headings: [] };
+    return { html: sanitizeRenderedHtml(html), headings: [] };
   }
 }
 
@@ -2051,10 +2082,22 @@ export function parseWorkbookArrayBuffer(
   const lower = fileName.toLowerCase();
   const sheets: ParsedWorkbookSheet[] = [];
 
-  if (buffer && /\.(xlsx|xls|xlsm|ods|csv|tsv)$/i.test(lower)) {
+  const MAX_WORKBOOK_BYTES = 12 * 1024 * 1024;
+  const MAX_CSV_CHARS = 2 * 1024 * 1024;
+  const isSafeSheetName = (name: string) =>
+    Boolean(name && name !== '__proto__' && name !== 'constructor' && name !== 'prototype');
+
+  if (buffer && buffer.byteLength <= MAX_WORKBOOK_BYTES && /\.(xlsx|xls|xlsm|ods|csv|tsv)$/i.test(lower)) {
     try {
-      const workbook = XLSX.read(new Uint8Array(buffer), { type: 'array', cellFormula: true, cellNF: true });
+      const workbook = XLSX.read(new Uint8Array(buffer), {
+        type: 'array',
+        cellFormula: true,
+        cellNF: true,
+        sheetRows: 1005,
+        dense: false,
+      });
       for (const sheetName of workbook.SheetNames.slice(0, 16)) {
+        if (!isSafeSheetName(sheetName)) continue;
         const ws = workbook.Sheets[sheetName];
         if (!ws) continue;
         sheets.push(extractRichSheetFromWorksheet(ws, sheetName));
@@ -2065,11 +2108,17 @@ export function parseWorkbookArrayBuffer(
   }
 
   if (sheets.length === 0 && (buffer || textFallback)) {
-    const raw = textFallback || decodeSafeTextBuffer(buffer);
+    const raw = (textFallback || decodeSafeTextBuffer(buffer)).slice(0, MAX_CSV_CHARS);
     if (raw.trim()) {
       try {
-        const workbook = XLSX.read(raw, { type: 'string', cellFormula: true, cellNF: true });
+        const workbook = XLSX.read(raw, {
+          type: 'string',
+          cellFormula: true,
+          cellNF: true,
+          sheetRows: 1005,
+        });
         for (const sheetName of workbook.SheetNames.slice(0, 8)) {
+          if (!isSafeSheetName(sheetName)) continue;
           const ws = workbook.Sheets[sheetName];
           if (!ws) continue;
           sheets.push(extractRichSheetFromWorksheet(ws, sheetName));

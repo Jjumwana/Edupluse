@@ -398,7 +398,7 @@ export const CreateImageStudioPanel: React.FC<CreateImageStudioPanelProps> = ({
                 <div className="mb-1 flex items-center justify-between gap-2 font-semibold text-blue-700 dark:text-blue-300">
                   <span className="inline-flex items-center gap-1.5">
                     {polishing && (
-                      <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse dark:bg-blue-400" />
+                      <span className="inline-block h-2 w-2 rounded-full bg-blue-600 animate-pulse motion-reduce:animate-none dark:bg-blue-400" />
                     )}
                     <span>{polishing ? 'Writing enhanced prompt...' : 'Gemini Polished Prompt'}</span>
                   </span>

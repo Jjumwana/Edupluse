@@ -52,7 +52,7 @@ export const PostResetBanner: React.FC<PostResetBannerProps> = ({ externalResetA
     <div
       role="status"
       aria-live="polite"
-      className="relative z-40 border-b border-blue-200 bg-slate-900 text-white transition-all dark:border-blue-900/60 dark:bg-slate-950"
+      className="relative z-40 border-b border-slate-800 bg-slate-900 text-white transition-colors dark:border-slate-800 dark:bg-slate-950"
     >
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 text-xs sm:px-6">
         <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
@@ -61,11 +61,12 @@ export const PostResetBanner: React.FC<PostResetBannerProps> = ({ externalResetA
           </div>
           <div className="min-w-0 leading-relaxed">
             <span className="font-semibold text-white">
-              System freshly reset · EduPulse v{activeBanner.version}
+              System freshly reset · EduPulse{' '}
+              <span className="font-mono tabular-nums">v{activeBanner.version}</span>
             </span>
             <span className="mx-1.5 text-slate-500">·</span>
             <span className="text-slate-300">
-              All stale caches cleared and open verified sign-in is enabled.
+              Stale caches cleared and open verified sign-in is enabled.
               {activeBanner.deletedDocs > 0
                 ? ` (${activeBanner.deletedDocs.toLocaleString()} records purged.)`
                 : ''}

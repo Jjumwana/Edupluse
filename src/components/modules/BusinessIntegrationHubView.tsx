@@ -126,13 +126,24 @@ interface ServerReadinessResponse {
   origin: string;
   aiConfigured: boolean;
   stripeConfigured: boolean;
+  stripeWebhookConfigured?: boolean;
   flutterwaveConfigured: boolean;
+  flutterwaveWebhookConfigured?: boolean;
   webhookSecretConfigured: boolean;
+  webhookSecretPersistent?: boolean;
   sandboxCheckoutReady: boolean;
+  settledReceiptsCount?: number;
+  recentWebhookDeliveriesCount?: number;
   googleWorkspaceOAuthClientId: string;
   microsoftRedirectUri: string;
   runtimeApiKeysCount: number;
   runtimeCampusesCount: number;
+  paidServicesStatus?: {
+    coreFreeTierActive: boolean;
+    livePaymentsReady: boolean;
+    webhookVerificationReady: boolean;
+    premiumAiMode: string;
+  };
 }
 
 interface BusinessIntegrationHubViewProps extends ModuleContextProps {
@@ -2037,8 +2048,13 @@ export const BusinessIntegrationHubView: React.FC<BusinessIntegrationHubViewProp
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
-                Server Secrets Detected: Stripe ({serverReadiness?.stripeConfigured ? 'Live Key Active' : 'Not set — using signed Sandbox Checkout'}) · Flutterwave ({serverReadiness?.flutterwaveConfigured ? 'Live Key Active' : 'Not set — using signed Sandbox Checkout'}). Add live processor keys in Environment Secrets anytime without changing frontend code.
+              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                <div>
+                  Optional Live Processors: Stripe ({serverReadiness?.stripeConfigured ? 'Live Key Active' : 'Free Core / Sandbox active'}) · Flutterwave ({serverReadiness?.flutterwaveConfigured ? 'Live Key Active' : 'Free Core / Sandbox active'}).
+                </div>
+                <div>
+                  Webhook Signing Secret: {serverReadiness?.webhookSecretPersistent ? 'Persistent server secret active' : 'Ephemeral session key (add WEBHOOK_SIGNING_SECRET in Settings > Secrets for live webhooks)'}.
+                </div>
               </div>
 
               <div className="flex justify-between gap-2 pt-2">
@@ -2729,8 +2745,8 @@ export const BusinessIntegrationHubView: React.FC<BusinessIntegrationHubViewProp
                   </div>
                 ) : (
                   <div className="max-h-96 overflow-x-auto overflow-y-auto">
-                    <table className="w-full text-left">
-                      <thead className="border-b border-slate-200 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <table className="w-full min-w-[560px] text-left">
+                      <thead className="sticky top-0 border-b border-slate-200 bg-white text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
                         <tr>
                           <th className="py-2 pr-2 font-semibold">Date · Kind</th>
                           <th className="py-2 pr-2 font-semibold">Item &amp; Receipt</th>
@@ -3536,7 +3552,7 @@ export const BusinessIntegrationHubView: React.FC<BusinessIntegrationHubViewProp
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left">
+                  <table className="w-full min-w-[640px] text-left">
                     <thead className="border-b border-slate-200 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                       <tr>
                         <th className="py-2 pr-3 font-semibold">Partner Campus</th>
@@ -3691,6 +3707,24 @@ export const BusinessIntegrationHubView: React.FC<BusinessIntegrationHubViewProp
                 <span>Stripe / Flutterwave Server Processors</span>
                 <span className="font-mono font-semibold">
                   {serverReadiness?.stripeConfigured || serverReadiness?.flutterwaveConfigured ? 'Live Key Active' : 'Sandbox Ready'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
+                <span>Webhook Signature Verification</span>
+                <span
+                  className={`font-mono font-semibold ${
+                    serverReadiness?.webhookSecretPersistent
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {serverReadiness?.webhookSecretPersistent ? 'Persistent Secret' : 'Ephemeral Fallback'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
+                <span>Free Core &amp; Optional Premium AI</span>
+                <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                  {serverReadiness?.aiConfigured ? 'Free Core + AI Ready' : 'Core Offline Ready'}
                 </span>
               </div>
             </div>

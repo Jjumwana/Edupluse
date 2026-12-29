@@ -88,17 +88,123 @@ async function computeTotpAtCounter(secretBytes: Uint8Array, counter: number): P
   return String(code).padStart(6, '0');
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export const TWO_FACTOR_SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+export function markTwoFactorSessionVerified(uid: string, ttlMs = TWO_FACTOR_SESSION_TTL_MS): void {
+  try {
+    const payload = JSON.stringify({
+      verifiedAt: Date.now(),
+      expiresAt: Date.now() + Math.max(5 * 60 * 1000, ttlMs),
+    });
+    window.sessionStorage.setItem(`edupulse_2fa_verified_${uid}`, payload);
+  } catch {
+    // Ignore storage errors in private browsing modes
+  }
+}
+
+export function isTwoFactorSessionValid(uid: string): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(`edupulse_2fa_verified_${uid}`);
+    if (!raw) return false;
+    if (raw === '1') {
+      // Migrate legacy indefinite marker to expiring session immediately
+      markTwoFactorSessionVerified(uid);
+      return true;
+    }
+    const parsed = JSON.parse(raw) as { expiresAt?: number };
+    if (typeof parsed?.expiresAt === 'number' && parsed.expiresAt > Date.now()) {
+      return true;
+    }
+    window.sessionStorage.removeItem(`edupulse_2fa_verified_${uid}`);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function clearTwoFactorSession(uid: string): void {
+  try {
+    window.sessionStorage.removeItem(`edupulse_2fa_verified_${uid}`);
+  } catch {
+    // Ignore
+  }
+}
+
+export interface TwoFactorLockoutState {
+  attempts: number;
+  lockedUntil: number;
+  remainingSeconds: number;
+}
+
+export function getTwoFactorLockoutState(uid: string): TwoFactorLockoutState {
+  try {
+    const raw = window.sessionStorage.getItem(`edupulse_2fa_lock_${uid}`);
+    if (!raw) return { attempts: 0, lockedUntil: 0, remainingSeconds: 0 };
+    const parsed = JSON.parse(raw) as { attempts?: number; lockedUntil?: number };
+    const lockedUntil = typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0;
+    const remainingSeconds = Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000));
+    return {
+      attempts: Number(parsed.attempts || 0),
+      lockedUntil,
+      remainingSeconds,
+    };
+  } catch {
+    return { attempts: 0, lockedUntil: 0, remainingSeconds: 0 };
+  }
+}
+
+export function recordTwoFactorFailure(uid: string): TwoFactorLockoutState {
+  const prev = getTwoFactorLockoutState(uid);
+  const attempts = prev.attempts + 1;
+  let lockMs = 0;
+  if (attempts >= 10) lockMs = 5 * 60 * 1000;
+  else if (attempts >= 8) lockMs = 2 * 60 * 1000;
+  else if (attempts >= 5) lockMs = 30 * 1000;
+  const lockedUntil = lockMs > 0 ? Date.now() + lockMs : 0;
+  try {
+    window.sessionStorage.setItem(
+      `edupulse_2fa_lock_${uid}`,
+      JSON.stringify({ attempts, lockedUntil })
+    );
+  } catch {
+    // Ignore
+  }
+  return {
+    attempts,
+    lockedUntil,
+    remainingSeconds: Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)),
+  };
+}
+
+export function clearTwoFactorFailures(uid: string): void {
+  try {
+    window.sessionStorage.removeItem(`edupulse_2fa_lock_${uid}`);
+  } catch {
+    // Ignore
+  }
+}
+
 export async function verifyTotpCode(secret: string, candidateCode: string): Promise<boolean> {
   const cleanCode = candidateCode.replace(/\D/g, '');
   if (cleanCode.length !== 6) return false;
   const secretBytes = decodeBase32(secret);
   if (secretBytes.length < 10) return false;
   const currentStep = Math.floor(Date.now() / 1000 / 30);
+  let matched = false;
   for (const offset of [-1, 0, 1]) {
     const expected = await computeTotpAtCounter(secretBytes, currentStep + offset);
-    if (expected === cleanCode) return true;
+    if (constantTimeEqual(expected, cleanCode)) matched = true;
   }
-  return false;
+  return matched;
 }
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -139,11 +245,16 @@ export async function verifyAndConsumeBackupCode(
     return { matched: false, remainingHashes: existingHashes };
   }
   const candidateHash = await sha256Hex(normalized);
-  const idx = existingHashes.indexOf(candidateHash);
-  if (idx === -1) {
+  let matchIdx = -1;
+  for (let i = 0; i < existingHashes.length; i += 1) {
+    if (constantTimeEqual(existingHashes[i], candidateHash)) {
+      matchIdx = i;
+    }
+  }
+  if (matchIdx === -1) {
     return { matched: false, remainingHashes: existingHashes };
   }
-  const remainingHashes = existingHashes.filter((_, i) => i !== idx);
+  const remainingHashes = existingHashes.filter((_, i) => i !== matchIdx);
   return { matched: true, remainingHashes };
 }
 

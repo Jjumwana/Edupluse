@@ -11,8 +11,12 @@ import {
   Webhook,
   Zap,
 } from 'lucide-react';
-import { doc, getDocFromServer } from 'firebase/firestore';
-import { authenticatedApiFetch, db } from '../../lib/firebase';
+import {
+  authenticatedApiFetch,
+  FIRESTORE_DATABASE_ID,
+  FIRESTORE_TRANSPORT_MODE,
+  testFirestoreConnection,
+} from '../../lib/firebase';
 import {
   formatBusinessMoney,
   logAuditEvent,
@@ -139,6 +143,8 @@ export const ManagerSlaAndSandboxPanel: React.FC<ManagerSlaAndSandboxPanelProps>
     aiConfigured: boolean;
     sandboxCheckoutReady: boolean;
     runtimeApiKeysCount: number;
+    firestoreDatabaseId: string;
+    transportMode: string;
   } | null>(null);
 
   // Webhook sandbox state
@@ -277,13 +283,8 @@ export const ManagerSlaAndSandboxPanel: React.FC<ManagerSlaAndSandboxPanelProps>
       const apiLatencyMs = Math.max(1, Math.round(performance.now() - apiStart));
 
       const fsStart = performance.now();
-      let firestoreOk = false;
-      try {
-        await getDocFromServer(doc(db, 'systemSettings', 'governance'));
-        firestoreOk = true;
-      } catch {
-        firestoreOk = false;
-      }
+      const conn = await testFirestoreConnection();
+      const firestoreOk = conn.ok;
       const firestoreLatencyMs = Math.max(1, Math.round(performance.now() - fsStart));
 
       const liveListeners = listenerHealth.filter((r) => r.status === 'LIVE').length;
@@ -300,6 +301,8 @@ export const ManagerSlaAndSandboxPanel: React.FC<ManagerSlaAndSandboxPanelProps>
         aiConfigured: Boolean(readinessData.aiConfigured),
         sandboxCheckoutReady: Boolean(readinessData.sandboxCheckoutReady),
         runtimeApiKeysCount: Number(readinessData.runtimeApiKeysCount || 0),
+        firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+        transportMode: FIRESTORE_TRANSPORT_MODE,
       });
 
       notify('Full SLA & Firestore connectivity check complete.', 'success');
@@ -601,15 +604,15 @@ export const ManagerSlaAndSandboxPanel: React.FC<ManagerSlaAndSandboxPanelProps>
             </span>
             <span className="font-mono text-[11px] tabular-nums">
               API {diagReport.serverOk ? 'OK' : 'DEGRADED'} ({diagReport.apiLatencyMs}ms) · Firestore{' '}
-              {diagReport.firestoreOk ? 'OK' : 'CACHED'} ({diagReport.firestoreLatencyMs}ms)
+              {diagReport.firestoreOk ? 'OK' : 'CHECK_OFFLINE'} ({diagReport.firestoreLatencyMs}ms)
             </span>
             <span className="font-mono text-[11px] tabular-nums">
-              Listeners: {diagReport.liveListeners} LIVE / {diagReport.errorListeners} ERR · Keys:{' '}
-              {diagReport.runtimeApiKeysCount}
+              Transport: {diagReport.transportMode} · Listeners: {diagReport.liveListeners} LIVE /{' '}
+              {diagReport.errorListeners} ERR · Keys: {diagReport.runtimeApiKeysCount}
             </span>
           </div>
           <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            AI: {diagReport.aiConfigured ? 'Ready' : 'Not configured'} · Checkout:{' '}
+            DB: {diagReport.firestoreDatabaseId} · AI: {diagReport.aiConfigured ? 'Ready' : 'Not configured'} · Checkout:{' '}
             {diagReport.sandboxCheckoutReady ? 'Ready' : 'Pending'}
           </span>
         </div>
@@ -688,8 +691,8 @@ export const ManagerSlaAndSandboxPanel: React.FC<ManagerSlaAndSandboxPanelProps>
                 Initializing collection telemetry listeners...
               </div>
             ) : (
-              <div className="max-h-64 overflow-y-auto">
-                <table className="w-full text-left text-xs">
+              <div className="max-h-64 overflow-x-auto overflow-y-auto">
+                <table className="w-full min-w-[640px] text-left text-xs">
                   <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                     <tr>
                       <th className="px-4 py-2">Collection</th>

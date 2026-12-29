@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -68,9 +68,11 @@ import {
   getLastWorkspaceStepDownNotice,
   getWorkspaceSyncDiagnostics,
   isAuthorizedTestEmail,
+  isFirestoreAssertionError,
   linkSchoolProvider,
   logoutSchoolSession,
   purgeSessionSensitiveStorage,
+  recoverFromFirestoreAssertion,
   syncWorkspaceWithPerServiceFallback,
   WorkspaceScopeGroup,
 } from '../lib/firebase';
@@ -219,149 +221,249 @@ import {
 import { ConfirmDialogState, ConfirmModal } from './ConfirmModal';
 import { ModuleErrorBoundary } from './ErrorBoundary';
 import { HomeAccountGateModal } from './HomeAccountGateModal';
-import { MemphisIllustration, PortalRoleArtProvider, TabHeroBanner } from './MemphisIllustration';
+import {
+  MemphisIllustration,
+  PORTAL_MEMPHIS_FIGURES,
+  PortalMemphisFigure,
+  PortalRoleArtProvider,
+  TabHeroBanner,
+} from './MemphisIllustration';
+import { AppUpdateToastBanner, AppUpdatesSettingsPanel } from './AppUpdateBanner';
 import { OfflineIndicator, PWAInstallButton } from './PWAComponents';
+import { isPermissionDeniedError, subscribeAppReleases } from '../lib/appReleasesService';
+import { checkForUpdatesNow, setLiveAppReleases, setUpdateUserRole } from '../lib/appUpdateEngine';
 import { PostSignInWelcomeModal } from './PortalStatusOverlays';
 import { PrintableReportModal } from './PrintableReportModal';
 import { PrivateNotesPadDrawer } from './PrivateNotesPadDrawer';
 import { LegalDocumentContent } from './PublicPages';
-import { AIStudioView } from './modules/AIStudioView';
 import {
   AssignmentsView,
   ClassesAndLearningView,
   OverviewDashboard,
 } from './modules/AcademicModules';
-import { AdminGovernanceView } from './modules/AdminGovernanceView';
-import { AssessmentStudioView } from './modules/AssessmentStudioView';
-import { BusinessIntegrationHubView } from './modules/BusinessIntegrationHubView';
-import { CampusSubscriptionSupportView } from './modules/CampusSubscriptionSupportView';
-import { CalendarView } from './modules/CalendarView';
-import { ClassChatView } from './modules/ClassChatView';
-import { CloudSyncHubView } from './modules/CloudSyncHubView';
-import { GlobalSchoolsView } from './modules/GlobalSchoolsView';
-import { HomePortalView } from './modules/HomePortalView';
-import { InnovationHubView } from './modules/InnovationHubView';
-import { InspirationAiView } from './modules/InspirationAiView';
-import { IntegratedSchoolsHubView } from './modules/IntegratedSchoolsHubView';
-import { LibraryAndLabView } from './modules/LibraryAndLabView';
-import { ManagerSlaAndSandboxPanel } from './modules/ManagerSlaAndSandboxPanel';
-import { ManagerTerminalView } from './modules/ManagerTerminalView';
-import { MultiFunctionHubView } from './modules/MultiFunctionHubView';
-import { NoticeBotAndComms } from './modules/NoticeBotAndComms';
-import {
-  ParentAttendanceView,
-  ParentCalendarAndTermPlanView,
-  ParentGoogleWorkspaceHubView,
-  ParentGradesView,
-  ParentHomeHubView,
-  ParentPrivateAiView,
-  ParentPrivateNotesView,
-  ParentSchoolChatView,
-} from './modules/ParentPortalViews';
-import { SmartAttendView } from './modules/SmartAttendView';
-import { StudentWellView } from './modules/StudentWellView';
-import { StudyFlowAndWordLab } from './modules/StudyFlowAndWordLab';
-import { StudentTodoView, TimetableView } from './modules/TimetableAndTodoViews';
-import { TrustCenterView } from './modules/TrustCenterView';
-import { TuitionAndFeesView } from './modules/TuitionAndFeesView';
 import { TwoFactorStepUpModal } from './modules/TwoFactorAuthPanel';
+import { clearTwoFactorSession, isTwoFactorSessionValid } from '../lib/totpAndSafety';
 import { WorkspaceSyncDiagnosticsPanel } from './modules/WorkspaceSyncDiagnosticsPanel';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
+
+const AIStudioView = lazyWithRetry(() =>
+  import('./modules/AIStudioView').then((m) => ({ default: m.AIStudioView }))
+);
+const AdminGovernanceView = lazyWithRetry(() =>
+  import('./modules/AdminGovernanceView').then((m) => ({ default: m.AdminGovernanceView }))
+);
+const AssessmentStudioView = lazyWithRetry(() =>
+  import('./modules/AssessmentStudioView').then((m) => ({ default: m.AssessmentStudioView }))
+);
+const BusinessIntegrationHubView = lazyWithRetry(() =>
+  import('./modules/BusinessIntegrationHubView').then((m) => ({
+    default: m.BusinessIntegrationHubView,
+  }))
+);
+const CampusSubscriptionSupportView = lazyWithRetry(() =>
+  import('./modules/CampusSubscriptionSupportView').then((m) => ({
+    default: m.CampusSubscriptionSupportView,
+  }))
+);
+const CalendarView = lazyWithRetry(() =>
+  import('./modules/CalendarView').then((m) => ({ default: m.CalendarView }))
+);
+const ClassChatView = lazyWithRetry(() =>
+  import('./modules/ClassChatView').then((m) => ({ default: m.ClassChatView }))
+);
+const CloudSyncHubView = lazyWithRetry(() =>
+  import('./modules/CloudSyncHubView').then((m) => ({ default: m.CloudSyncHubView }))
+);
+const GlobalSchoolsView = lazyWithRetry(() =>
+  import('./modules/GlobalSchoolsView').then((m) => ({ default: m.GlobalSchoolsView }))
+);
+const HomePortalView = lazyWithRetry(() =>
+  import('./modules/HomePortalView').then((m) => ({ default: m.HomePortalView }))
+);
+const InnovationHubView = lazyWithRetry(() =>
+  import('./modules/InnovationHubView').then((m) => ({ default: m.InnovationHubView }))
+);
+const InspirationAiView = lazyWithRetry(() =>
+  import('./modules/InspirationAiView').then((m) => ({ default: m.InspirationAiView }))
+);
+const IntegratedSchoolsHubView = lazyWithRetry(() =>
+  import('./modules/IntegratedSchoolsHubView').then((m) => ({
+    default: m.IntegratedSchoolsHubView,
+  }))
+);
+const LibraryAndLabView = lazyWithRetry(() =>
+  import('./modules/LibraryAndLabView').then((m) => ({ default: m.LibraryAndLabView }))
+);
+const ManagerSlaAndSandboxPanel = lazyWithRetry(() =>
+  import('./modules/ManagerSlaAndSandboxPanel').then((m) => ({
+    default: m.ManagerSlaAndSandboxPanel,
+  }))
+);
+const ManagerTerminalView = lazyWithRetry(() =>
+  import('./modules/ManagerTerminalView').then((m) => ({ default: m.ManagerTerminalView }))
+);
+const MultiFunctionHubView = lazyWithRetry(() =>
+  import('./modules/MultiFunctionHubView').then((m) => ({ default: m.MultiFunctionHubView }))
+);
+const NoticeBotAndComms = lazyWithRetry(() =>
+  import('./modules/NoticeBotAndComms').then((m) => ({ default: m.NoticeBotAndComms }))
+);
+const ParentAttendanceView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentAttendanceView }))
+);
+const ParentCalendarAndTermPlanView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentCalendarAndTermPlanView }))
+);
+const ParentGoogleWorkspaceHubView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentGoogleWorkspaceHubView }))
+);
+const ParentGradesView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentGradesView }))
+);
+const ParentHomeHubView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentHomeHubView }))
+);
+const ParentPrivateAiView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentPrivateAiView }))
+);
+const ParentPrivateNotesView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentPrivateNotesView }))
+);
+const ParentSchoolChatView = lazyWithRetry(() =>
+  import('./modules/ParentPortalViews').then((m) => ({ default: m.ParentSchoolChatView }))
+);
+const SmartAttendView = lazyWithRetry(() =>
+  import('./modules/SmartAttendView').then((m) => ({ default: m.SmartAttendView }))
+);
+const StudentTodoView = lazyWithRetry(() =>
+  import('./modules/TimetableAndTodoViews').then((m) => ({ default: m.StudentTodoView }))
+);
+const StudentWellView = lazyWithRetry(() =>
+  import('./modules/StudentWellView').then((m) => ({ default: m.StudentWellView }))
+);
+const StudyFlowAndWordLab = lazyWithRetry(() =>
+  import('./modules/StudyFlowAndWordLab').then((m) => ({ default: m.StudyFlowAndWordLab }))
+);
+const TimetableView = lazyWithRetry(() =>
+  import('./modules/TimetableAndTodoViews').then((m) => ({ default: m.TimetableView }))
+);
+const TrustCenterView = lazyWithRetry(() =>
+  import('./modules/TrustCenterView').then((m) => ({ default: m.TrustCenterView }))
+);
+const TuitionAndFeesView = lazyWithRetry(() =>
+  import('./modules/TuitionAndFeesView').then((m) => ({ default: m.TuitionAndFeesView }))
+);
+const ReleaseUpdatesManagerView = lazyWithRetry(() =>
+  import('./modules/ReleaseUpdatesManagerView').then((m) => ({ default: m.ReleaseUpdatesManagerView }))
+);
+
+const LazyModuleFallback: React.FC<{ label?: string }> = ({ label = 'Loading module...' }) => (
+  <div className="workspace-surface space-y-4 p-6" role="status" aria-live="polite">
+    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
+    <div className="h-6 w-48 rounded-lg bg-slate-200/70 animate-pulse motion-reduce:animate-none dark:bg-slate-800/70" />
+    <div className="grid gap-3 sm:grid-cols-3">
+      <div className="h-24 rounded-xl bg-slate-200/60 animate-pulse motion-reduce:animate-none dark:bg-slate-800/60" />
+      <div className="h-24 rounded-xl bg-slate-200/60 animate-pulse motion-reduce:animate-none dark:bg-slate-800/60" />
+      <div className="h-24 rounded-xl bg-slate-200/60 animate-pulse motion-reduce:animate-none dark:bg-slate-800/60" />
+    </div>
+  </div>
+);
 
 interface NavItem {
   id: PortalTab;
   label: string;
   icon: React.FC<{ className?: string }>;
+  group?: string;
 }
 
 const ROLE_NAV: Record<UserRole, NavItem[]> = {
   STUDENT: [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'home_hub', label: 'Home Hub', icon: Home },
-    { id: 'actions', label: 'Multi-Function Hub', icon: Zap },
-    { id: 'learning', label: 'My Learning', icon: GraduationCap },
-    { id: 'timetable', label: 'Timetable', icon: Clock },
-    { id: 'todos', label: 'To-Do List', icon: ListTodo },
-    { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
-    { id: 'assessments', label: 'Quizzes & Grades', icon: Award },
-    { id: 'ai_studio', label: 'AI Studio & Tutor', icon: Sparkles },
-    { id: 'studyflow', label: 'StudyFlow & Arcade', icon: ClipboardList },
-    { id: 'library', label: 'Library & Labs', icon: BookOpen },
-    { id: 'class_chat', label: 'Class Chat', icon: MessageSquare },
-    { id: 'schoolconnect', label: 'SchoolConnect', icon: Megaphone },
-    { id: 'calendar', label: 'School Calendar', icon: CalendarDays },
-    { id: 'attendance', label: 'SmartAttend QR', icon: QrCode },
-    { id: 'studentwell', label: 'StudentWell', icon: HeartHandshake },
-    { id: 'innovation', label: 'Innovation Hub', icon: Lightbulb },
-    { id: 'global_schools', label: 'Global Schools', icon: Globe },
-    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck },
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Core' },
+    { id: 'home_hub', label: 'Home Hub', icon: Home, group: 'Core' },
+    { id: 'actions', label: 'Multi-Function Hub', icon: Zap, group: 'Core' },
+    { id: 'learning', label: 'My Learning', icon: GraduationCap, group: 'Core' },
+    { id: 'timetable', label: 'Timetable', icon: Clock, group: 'Core' },
+    { id: 'todos', label: 'To-Do List', icon: ListTodo, group: 'Core' },
+    { id: 'assignments', label: 'Assignments', icon: FileCheck2, group: 'Work & Study' },
+    { id: 'assessments', label: 'Quizzes & Grades', icon: Award, group: 'Work & Study' },
+    { id: 'ai_studio', label: 'AI Studio & Tutor', icon: Sparkles, group: 'Work & Study' },
+    { id: 'studyflow', label: 'StudyFlow & Arcade', icon: ClipboardList, group: 'Work & Study' },
+    { id: 'library', label: 'Library & Labs', icon: BookOpen, group: 'Work & Study' },
+    { id: 'class_chat', label: 'Class Chat', icon: MessageSquare, group: 'Community & Care' },
+    { id: 'schoolconnect', label: 'SchoolConnect', icon: Megaphone, group: 'Community & Care' },
+    { id: 'calendar', label: 'School Calendar', icon: CalendarDays, group: 'Community & Care' },
+    { id: 'attendance', label: 'SmartAttend QR', icon: QrCode, group: 'Community & Care' },
+    { id: 'studentwell', label: 'StudentWell', icon: HeartHandshake, group: 'Community & Care' },
+    { id: 'innovation', label: 'Innovation Hub', icon: Lightbulb, group: 'Community & Care' },
+    { id: 'global_schools', label: 'Global Schools', icon: Globe, group: 'Network & Trust' },
+    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck, group: 'Network & Trust' },
   ],
   TEACHER: [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'actions', label: 'Multi-Function Hub', icon: Zap },
-    { id: 'classes', label: 'Classes & Rosters', icon: Users },
-    { id: 'timetable', label: 'Timetable', icon: Clock },
-    { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
-    { id: 'gradebook', label: 'Assessment Studio', icon: Award },
-    { id: 'ai_studio', label: 'AI Studio & Assistant', icon: Sparkles },
-    { id: 'library', label: 'Library & Labs', icon: FlaskConical },
-    { id: 'class_chat', label: 'Class Chat', icon: MessageSquare },
-    { id: 'schoolconnect', label: 'Notice Bot & Gmail', icon: Megaphone },
-    { id: 'calendar', label: 'School Calendar', icon: CalendarDays },
-    { id: 'attendance', label: 'SmartAttend QR', icon: QrCode },
-    { id: 'studentwell', label: 'StudentWell Policy', icon: HeartHandshake },
-    { id: 'innovation', label: 'Innovation Review', icon: Lightbulb },
-    { id: 'global_schools', label: 'Global Schools', icon: Globe },
-    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck },
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Teaching & Classes' },
+    { id: 'actions', label: 'Multi-Function Hub', icon: Zap, group: 'Teaching & Classes' },
+    { id: 'classes', label: 'Classes & Rosters', icon: Users, group: 'Teaching & Classes' },
+    { id: 'timetable', label: 'Timetable', icon: Clock, group: 'Teaching & Classes' },
+    { id: 'attendance', label: 'SmartAttend QR', icon: QrCode, group: 'Teaching & Classes' },
+    { id: 'assignments', label: 'Assignments', icon: FileCheck2, group: 'Grading & Curriculum' },
+    { id: 'gradebook', label: 'Assessment Studio', icon: Award, group: 'Grading & Curriculum' },
+    { id: 'library', label: 'Library & Labs', icon: FlaskConical, group: 'Grading & Curriculum' },
+    { id: 'ai_studio', label: 'AI Studio & Assistant', icon: Sparkles, group: 'Grading & Curriculum' },
+    { id: 'class_chat', label: 'Class Chat', icon: MessageSquare, group: 'Communication & Care' },
+    { id: 'schoolconnect', label: 'Notice Bot & Gmail', icon: Megaphone, group: 'Communication & Care' },
+    { id: 'calendar', label: 'School Calendar', icon: CalendarDays, group: 'Communication & Care' },
+    { id: 'studentwell', label: 'StudentWell Policy', icon: HeartHandshake, group: 'Communication & Care' },
+    { id: 'innovation', label: 'Innovation Review', icon: Lightbulb, group: 'Communication & Care' },
+    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck, group: 'Network & Trust' },
   ],
   ADMINISTRATOR: [
-    { id: 'overview', label: 'Campus Overview', icon: LayoutDashboard },
-    { id: 'academics', label: 'Academic Setup', icon: GraduationCap },
-    { id: 'classes', label: 'Classes & Rosters', icon: BookOpen },
-    { id: 'timetable', label: 'Timetable', icon: Clock },
-    { id: 'assignments', label: 'Assignments', icon: FileCheck2 },
-    { id: 'gradebook', label: 'Assessment Studio', icon: Award },
-    { id: 'ai_studio', label: 'Multimodal AI Studio', icon: Sparkles },
-    { id: 'library', label: 'Library & Labs', icon: FlaskConical },
-    { id: 'class_chat', label: 'Class & Staff Chat', icon: MessageSquare },
-    { id: 'schoolconnect', label: 'Notice Bot & Comms', icon: Megaphone },
-    { id: 'calendar', label: 'School Calendar', icon: CalendarDays },
-    { id: 'attendance', label: 'School Attendance', icon: QrCode },
-    { id: 'studentwell', label: 'Counselor Triage', icon: HeartHandshake },
-    { id: 'innovation', label: 'Innovation Hub', icon: Lightbulb },
-    { id: 'reports', label: 'Campus Analytics', icon: BarChart3 },
-    { id: 'subscription', label: 'Subscription & Support', icon: CreditCard },
-    { id: 'fees', label: 'Tuition & Fees', icon: Receipt },
-    { id: 'global_schools', label: 'Global Schools', icon: Globe },
-    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck },
+    { id: 'overview', label: 'Campus Overview', icon: LayoutDashboard, group: 'Campus & Teaching' },
+    { id: 'academics', label: 'Academic Setup', icon: GraduationCap, group: 'Campus & Teaching' },
+    { id: 'classes', label: 'Classes & Rosters', icon: BookOpen, group: 'Campus & Teaching' },
+    { id: 'timetable', label: 'Timetable', icon: Clock, group: 'Campus & Teaching' },
+    { id: 'attendance', label: 'School Attendance', icon: QrCode, group: 'Campus & Teaching' },
+    { id: 'assignments', label: 'Assignments', icon: FileCheck2, group: 'Grading & Curriculum' },
+    { id: 'gradebook', label: 'Assessment Studio', icon: Award, group: 'Grading & Curriculum' },
+    { id: 'library', label: 'Library & Labs', icon: FlaskConical, group: 'Grading & Curriculum' },
+    { id: 'ai_studio', label: 'Multimodal AI Studio', icon: Sparkles, group: 'Grading & Curriculum' },
+    { id: 'class_chat', label: 'Class & Staff Chat', icon: MessageSquare, group: 'Communication & Care' },
+    { id: 'schoolconnect', label: 'Notice Bot & Comms', icon: Megaphone, group: 'Communication & Care' },
+    { id: 'calendar', label: 'School Calendar', icon: CalendarDays, group: 'Communication & Care' },
+    { id: 'studentwell', label: 'Counselor Triage', icon: HeartHandshake, group: 'Communication & Care' },
+    { id: 'innovation', label: 'Innovation Hub', icon: Lightbulb, group: 'Communication & Care' },
+    { id: 'reports', label: 'Campus Analytics', icon: BarChart3, group: 'Operations & Trust' },
+    { id: 'subscription', label: 'Subscription & Support', icon: CreditCard, group: 'Operations & Trust' },
+    { id: 'fees', label: 'Tuition & Fees', icon: Receipt, group: 'Operations & Trust' },
+    { id: 'global_schools', label: 'Global Schools', icon: Globe, group: 'Operations & Trust' },
+    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck, group: 'Operations & Trust' },
   ],
   MANAGER: [
-    { id: 'overview', label: 'Manager Overview', icon: LayoutDashboard },
-    { id: 'cloud_sync', label: 'Cloud Sync', icon: Cloud },
-    { id: 'integrated_schools', label: 'Integrated Schools', icon: Building2 },
-    { id: 'terminal', label: 'Manager Terminal', icon: Terminal },
-    { id: 'actions', label: 'Multi-Function Hub', icon: Zap },
-    { id: 'global_schools', label: 'Global Schools', icon: Globe },
-    { id: 'users', label: 'Users & Schools', icon: Users },
-    { id: 'academics', label: 'Academic Setup', icon: GraduationCap },
-    { id: 'reports', label: 'Network Analytics', icon: BarChart3 },
-    { id: 'audit', label: 'Audit & Governance', icon: Shield },
-    { id: 'business_hub', label: 'Business Hub', icon: Briefcase },
-    { id: 'fees', label: 'Network Tuition', icon: Receipt },
-    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck },
+    { id: 'overview', label: 'Manager Overview', icon: LayoutDashboard, group: 'Operations & Diagnostics' },
+    { id: 'cloud_sync', label: 'Cloud Sync', icon: Cloud, group: 'Operations & Diagnostics' },
+    { id: 'terminal', label: 'Manager Terminal', icon: Terminal, group: 'Operations & Diagnostics' },
+    { id: 'actions', label: 'Multi-Function Hub', icon: Zap, group: 'Operations & Diagnostics' },
+    { id: 'integrated_schools', label: 'Integrated Schools', icon: Building2, group: 'Schools & Academics' },
+    { id: 'global_schools', label: 'Global Schools', icon: Globe, group: 'Schools & Academics' },
+    { id: 'users', label: 'Users & Schools', icon: Users, group: 'Schools & Academics' },
+    { id: 'academics', label: 'Academic Setup', icon: GraduationCap, group: 'Schools & Academics' },
+    { id: 'reports', label: 'Network Analytics', icon: BarChart3, group: 'Schools & Academics' },
+    { id: 'business_hub', label: 'Business Hub', icon: Briefcase, group: 'Business & Billing' },
+    { id: 'fees', label: 'Network Tuition', icon: Receipt, group: 'Business & Billing' },
+    { id: 'audit', label: 'Audit & Governance', icon: Shield, group: 'Governance & Trust' },
+    { id: 'release_updates', label: 'Release Updates', icon: RefreshCw, group: 'Governance & Trust' },
+    { id: 'trust_center', label: 'Trust Center', icon: ShieldCheck, group: 'Governance & Trust' },
   ],
   PARENT: [
-    { id: 'home_hub', label: 'Family Home Hub', icon: Home },
-    { id: 'parent_attendance', label: 'Child Attendance', icon: UserCheck },
-    { id: 'parent_grades', label: 'Grades & Gradebook', icon: Award },
-    { id: 'parent_ai', label: 'Private & Inspiring AI', icon: Sparkles },
-    { id: 'inspiration_ai', label: 'Inspiration AI', icon: Heart },
-    { id: 'parent_notes', label: 'Private Notes', icon: StickyNote },
-    { id: 'calendar', label: 'Calendar & Term Plan', icon: CalendarDays },
-    { id: 'schoolconnect', label: 'School Chat & Notices', icon: Megaphone },
-    { id: 'parent_workspace', label: 'Google Workspace', icon: Globe },
-    { id: 'global_schools', label: 'Global Schools', icon: Globe },
-    { id: 'fees', label: 'Tuition & Fees', icon: Receipt },
-    { id: 'trust_center', label: 'Privacy & Trust', icon: ShieldCheck },
+    { id: 'home_hub', label: 'Family Home Hub', icon: Home, group: 'Family Hub' },
+    { id: 'parent_attendance', label: 'Child Attendance', icon: UserCheck, group: 'Family Hub' },
+    { id: 'parent_grades', label: 'Grades & Gradebook', icon: Award, group: 'Family Hub' },
+    { id: 'parent_ai', label: 'Private & Inspiring AI', icon: Sparkles, group: 'Guidance & Notes' },
+    { id: 'inspiration_ai', label: 'Inspiration AI', icon: Heart, group: 'Guidance & Notes' },
+    { id: 'parent_notes', label: 'Private Notes', icon: StickyNote, group: 'Guidance & Notes' },
+    { id: 'calendar', label: 'Calendar & Term Plan', icon: CalendarDays, group: 'School & Billing' },
+    { id: 'schoolconnect', label: 'School Chat & Notices', icon: Megaphone, group: 'School & Billing' },
+    { id: 'parent_workspace', label: 'Google Workspace', icon: Globe, group: 'School & Billing' },
+    { id: 'fees', label: 'Tuition & Fees', icon: Receipt, group: 'School & Billing' },
+    { id: 'trust_center', label: 'Privacy & Trust', icon: ShieldCheck, group: 'School & Billing' },
   ],
 };
 
@@ -545,13 +647,19 @@ export const PortalShell: React.FC<{
   const [marketTestInterviews, setMarketTestInterviews] = useState<MarketInterviewRecord[]>([]);
   const [campusSupportTickets, setCampusSupportTickets] = useState<CampusSupportTicket[]>([]);
   const [userSecurity, setUserSecurity] = useState<UserSecuritySettings | null>(null);
-  const [twoFactorSessionVerified, setTwoFactorSessionVerified] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(`edupulse_2fa_verified_${user.uid}`) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [twoFactorSessionVerified, setTwoFactorSessionVerified] = useState<boolean>(() =>
+    isTwoFactorSessionValid(user.uid)
+  );
+  useEffect(() => {
+    if (!userSecurity?.totpEnabled) return;
+    const check = () => {
+      if (!isTwoFactorSessionValid(user.uid)) {
+        setTwoFactorSessionVerified(false);
+      }
+    };
+    const interval = window.setInterval(check, 60_000);
+    return () => window.clearInterval(interval);
+  }, [user.uid, userSecurity?.totpEnabled]);
   const [offlineState, setOfflineState] = useState<OfflineEngineState>(() => getOfflineEngineState());
   const [showPrivatePad, setShowPrivatePad] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
@@ -773,7 +881,6 @@ export const PortalShell: React.FC<{
         'parent_notes',
         'calendar',
         'schoolconnect',
-        'global_schools',
         'parent_workspace',
         'fees',
         'trust_center',
@@ -783,6 +890,10 @@ export const PortalShell: React.FC<{
       ].includes(activeTab)
     ) {
       setActiveTab('home_hub');
+      return;
+    }
+    if (user.role === 'TEACHER' && activeTab === 'global_schools') {
+      setActiveTab('overview');
       return;
     }
     if (user.role !== 'PARENT' && activeTab === 'inspiration_ai') {
@@ -800,11 +911,57 @@ export const PortalShell: React.FC<{
     }
     if (
       user.role !== 'MANAGER' &&
-      (activeTab === 'terminal' || activeTab === 'integrated_schools' || activeTab === 'cloud_sync')
+      (activeTab === 'terminal' ||
+        activeTab === 'integrated_schools' ||
+        activeTab === 'cloud_sync' ||
+        activeTab === 'release_updates')
     ) {
       setActiveTab('overview');
     }
   }, [user.role, activeTab]);
+
+  const [releaseFeedError, setReleaseFeedError] = useState<string | null>(null);
+
+  // Live App Releases listener & role targeting for built-in update engine
+  useEffect(() => {
+    setUpdateUserRole(user.role);
+    const unsub = subscribeAppReleases(
+      (items) => {
+        setReleaseFeedError(null);
+        setLiveAppReleases(items);
+      },
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          setReleaseFeedError(
+            'Firestore rules for appReleases are not yet active on this database. Built-in build and offline cache updates remain active.'
+          );
+        } else {
+          setReleaseFeedError(err.message);
+        }
+      },
+      { includeArchived: user.role === 'MANAGER' }
+    );
+    return () => {
+      unsub();
+    };
+  }, [user.role]);
+
+  const handleLiveDataRefresh = useCallback(async () => {
+    await flushOfflineOutbox(user).catch(() => {});
+    await saveOfflineSnapshot({
+      uid: user.uid,
+      schoolId: user.schoolId || '',
+      savedAt: new Date().toISOString(),
+      classes: classes.slice(0, 60),
+      assignments: assignments.slice(0, 80),
+      timetables: timetables.slice(0, 120),
+      announcements: announcements.slice(0, 50),
+      studentTodos: studentTodos.slice(0, 100),
+      privateNotes: privateNotes.slice(0, 80),
+      feeInvoices: feeInvoices.slice(0, 80),
+    }).catch(() => {});
+    void checkForUpdatesNow({ manual: false });
+  }, [user, classes, assignments, timetables, announcements, studentTodos, privateNotes, feeInvoices]);
 
   // Offline-first engine, user localization preferences & persistent outbox replay
   useEffect(() => {
@@ -862,9 +1019,138 @@ export const PortalShell: React.FC<{
   });
   const [savingPrivate, setSavingPrivate] = useState(false);
 
+  const [secondaryListenersReady, setSecondaryListenersReady] = useState(false);
+  const [visitedTabs, setVisitedTabs] = useState<string[]>([activeTab]);
+
   useEffect(() => {
     setSelectedSchoolId(user.schoolId || '');
   }, [user.schoolId]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  }, [activeTab]);
+
+  const needBusinessListeners = useMemo(
+    () =>
+      visitedTabs.some(
+        (t) =>
+          t === 'business_hub' ||
+          t === 'integrated_schools' ||
+          t === 'terminal' ||
+          t === 'subscription' ||
+          t === 'fees'
+      ),
+    [visitedTabs]
+  );
+
+  const needGovernanceListeners = useMemo(
+    () =>
+      visitedTabs.some(
+        (t) =>
+          t === 'governance' ||
+          t === 'trust_center' ||
+          t === 'terminal' ||
+          t === 'integrated_schools' ||
+          t === 'users' ||
+          t === 'wellbeing' ||
+          (t === 'global_schools' && user.role !== 'TEACHER' && user.role !== 'PARENT') ||
+          t === 'overview'
+      ) && secondaryListenersReady,
+    [visitedTabs, secondaryListenersReady, user.role]
+  );
+
+  // Defer non-critical background Firestore listeners until after first paint
+  useEffect(() => {
+    setSecondaryListenersReady(false);
+    if (gateBlocked) return;
+    let cancelled = false;
+    const enable = () => {
+      if (!cancelled) setSecondaryListenersReady(true);
+    };
+    const idleWin = globalThis as typeof globalThis & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleWin.requestIdleCallback === 'function') {
+      const id = idleWin.requestIdleCallback(enable, { timeout: 600 });
+      return () => {
+        cancelled = true;
+        idleWin.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = globalThis.setTimeout(enable, 350);
+    return () => {
+      cancelled = true;
+      globalThis.clearTimeout(timer);
+    };
+  }, [user.uid, gateBlocked]);
+
+  useEffect(() => {
+    if (gateBlocked || !secondaryListenersReady) return;
+    const unsubs: Array<() => void> = [];
+    const isParent = user.role === 'PARENT';
+    if (!isParent) {
+      unsubs.push(
+        subscribeCollection<ArcadeScore>(
+          'arcadeScores',
+          [
+            where('gameKey', 'in', [
+              'word_lab',
+              'math_sprint',
+              'flashcards',
+              'memory_match',
+              'wizard_chess',
+              'marble_checkers',
+              'logic_circuits',
+              'cipher_breaker',
+              'orbital_slingshot',
+            ]),
+          ],
+          setArcadeScores
+        )
+      );
+      unsubs.push(subscribeArcadeProfile(user.uid, setArcadeProfile));
+      unsubs.push(
+        subscribeCollection<AIStudioCreation>(
+          'aiStudioCreations',
+          [where('ownerId', '==', user.uid)],
+          setAiCreations
+        )
+      );
+      unsubs.push(
+        subscribeCollection<DriveNetworkSubscription>(
+          'driveNetworkSubscriptions',
+          [where('subscriberId', '==', user.uid)],
+          setDriveNetworkSubscriptions
+        )
+      );
+      unsubs.push(
+        subscribeCollection<DriveSavedCopy>(
+          'driveSavedCopies',
+          [where('ownerId', '==', user.uid)],
+          setDriveSavedCopies
+        )
+      );
+    } else {
+      unsubs.push(
+        subscribeCollection<AIStudioCreation>(
+          'aiStudioCreations',
+          [where('ownerId', '==', user.uid)],
+          setAiCreations
+        )
+      );
+      unsubs.push(
+        subscribeCollection<DriveSavedCopy>(
+          'driveSavedCopies',
+          [where('ownerId', '==', user.uid)],
+          setDriveSavedCopies
+        )
+      );
+    }
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [gateBlocked, secondaryListenersReady, user.uid, user.role]);
 
   useEffect(() => {
     const unsubs: Array<() => void> = [];
@@ -911,6 +1197,10 @@ export const PortalShell: React.FC<{
               emitMerged();
             },
             (err) => {
+              if (isFirestoreAssertionError(err)) {
+                recoverFromFirestoreAssertion(err);
+                return;
+              }
               recordListenerHealth({
                 collection: key,
                 status: err.message.toLowerCase().includes('offline') ? 'OFFLINE' : 'ERROR',
@@ -932,60 +1222,12 @@ export const PortalShell: React.FC<{
       unsubs.push(
         subscribeCollection<StudentTodo>('studentTodos', [where('uid', '==', user.uid)], setStudentTodos)
       );
-      unsubs.push(
-        subscribeCollection<ArcadeScore>(
-          'arcadeScores',
-          [
-            where('gameKey', 'in', [
-              'word_lab',
-              'math_sprint',
-              'flashcards',
-              'memory_match',
-              'wizard_chess',
-              'marble_checkers',
-              'logic_circuits',
-              'cipher_breaker',
-              'orbital_slingshot',
-            ]),
-          ],
-          setArcadeScores
-        )
-      );
-      unsubs.push(subscribeArcadeProfile(user.uid, setArcadeProfile));
-      unsubs.push(
-        subscribeCollection<AIStudioCreation>(
-          'aiStudioCreations',
-          [where('ownerId', '==', user.uid)],
-          setAiCreations
-        )
-      );
-      unsubs.push(
-        subscribeCollection<DriveNetworkSubscription>(
-          'driveNetworkSubscriptions',
-          [where('subscriberId', '==', user.uid)],
-          setDriveNetworkSubscriptions
-        )
-      );
-      unsubs.push(
-        subscribeCollection<DriveSavedCopy>(
-          'driveSavedCopies',
-          [where('ownerId', '==', user.uid)],
-          setDriveSavedCopies
-        )
-      );
       setParentAiChats([]);
       setLinkedChildSummaries([]);
     } else {
       setStudentTodos([]);
       setArcadeScores([]);
       setArcadeProfile(null);
-      unsubs.push(
-        subscribeCollection<AIStudioCreation>(
-          'aiStudioCreations',
-          [where('ownerId', '==', user.uid)],
-          setAiCreations
-        )
-      );
       setDriveNetworkSubscriptions([]);
       setWellbeingEntries([]);
       setWellbeingRequests([]);
@@ -1002,13 +1244,6 @@ export const PortalShell: React.FC<{
       setAttendanceSessions([]);
       setAttendanceSessionSecrets([]);
       setAssignments([]);
-      unsubs.push(
-        subscribeCollection<DriveSavedCopy>(
-          'driveSavedCopies',
-          [where('ownerId', '==', user.uid)],
-          setDriveSavedCopies
-        )
-      );
       unsubs.push(
         subscribeCollection<DriveResource>(
           'driveResources',
@@ -1402,7 +1637,12 @@ export const PortalShell: React.FC<{
             setIsApprovedNetworkLead(snap.exists());
             setDriveNetworkLeads(snap.exists() ? [{ ...(snap.data() as DriveNetworkLead), id: snap.id }] : []);
           },
-          () => {}
+          (err) => {
+            if (isFirestoreAssertionError(err)) {
+              recoverFromFirestoreAssertion(err);
+              return;
+            }
+          }
         )
       );
       unsubs.push(
@@ -1522,18 +1762,7 @@ export const PortalShell: React.FC<{
 
     if (user.role === 'MANAGER') {
       setIsCounselor(true);
-      unsubs.push(subscribeCollection<TrustedItMarker>('trustedIts', [], setTrustedIts));
-      unsubs.push(subscribeCollection<WellbeingRequest>('wellbeingRequests', [], setWellbeingRequests));
-      unsubs.push(subscribeCollection<AuditLogEntry>('auditLogs', [], setAuditLogs));
-      unsubs.push(subscribeCollection<CounselorMarker>('counselors', [], setCounselors));
-      unsubs.push(subscribeCollection<SchoolConnectionRequest>('schoolConnectionRequests', [], setConnectionRequests));
-      unsubs.push(subscribeCollection<PrivateCampusJoinRequest>('privateCampusJoinRequests', [], setPrivateCampusRequests));
-      unsubs.push(subscribeCollection<RoleUpgradeRequest>('roleUpgradeRequests', [], setRoleUpgradeRequests));
-      unsubs.push(subscribeCollection<AIPrivilegeRule>('aiPrivileges', [], setAiPrivileges));
-      unsubs.push(subscribeCollection<SchoolSecret>('schoolSecrets', [], setSchoolSecrets));
-      unsubs.push(subscribeCollection<ParentEnrollment>('parentEnrollments', [], setParentEnrollments));
     } else if (user.role === 'ADMINISTRATOR') {
-      const adminScope = user.schoolId || '';
       setIsCounselor(true);
       setTrustedIts([]);
       setAuditLogs([]);
@@ -1542,37 +1771,9 @@ export const PortalShell: React.FC<{
       setRoleUpgradeRequests([]);
       setAiPrivileges([]);
       setSchoolSecrets([]);
-      unsubs.push(subscribeCollection<WellbeingRequest>('wellbeingRequests', [], setWellbeingRequests));
-      unsubs.push(subscribeCollection<CounselorMarker>('counselors', [], setCounselors));
-      unsubs.push(
-        subscribeCollection<ParentEnrollment>('parentEnrollments', [], (items) =>
-          setParentEnrollments(items.filter((pe) => !adminScope || !pe.schoolId || pe.schoolId === adminScope))
-        )
-      );
     } else {
       setTrustedIts([]);
       setParentEnrollments([]);
-      unsubs.push(
-        subscribeCollection<SchoolConnectionRequest>(
-          'schoolConnectionRequests',
-          [where('requesterUid', '==', user.uid)],
-          setConnectionRequests
-        )
-      );
-      unsubs.push(
-        subscribeCollection<PrivateCampusJoinRequest>(
-          'privateCampusJoinRequests',
-          [where('applicantUid', '==', user.uid)],
-          setPrivateCampusRequests
-        )
-      );
-      unsubs.push(
-        subscribeCollection<RoleUpgradeRequest>(
-          'roleUpgradeRequests',
-          [where('requesterUid', '==', user.uid)],
-          setRoleUpgradeRequests
-        )
-      );
     }
     let privCancelled = false;
     let counselorCancelled = false;
@@ -1602,7 +1803,12 @@ export const PortalShell: React.FC<{
                 snap.exists() ? ({ id: snap.id, ...snap.data() } as AIPrivilegeRule) : null
               );
             },
-            () => {}
+            (err) => {
+              if (isFirestoreAssertionError(err)) {
+                recoverFromFirestoreAssertion(err);
+                return;
+              }
+            }
           );
         })
         .catch(() => {});
@@ -1629,6 +1835,10 @@ export const PortalShell: React.FC<{
           });
         },
         (err) => {
+          if (isFirestoreAssertionError(err)) {
+            recoverFromFirestoreAssertion(err);
+            return;
+          }
           recordListenerHealth({
             collection: 'systemSettings/governance',
             status: err.message.toLowerCase().includes('offline') ? 'OFFLINE' : 'ERROR',
@@ -1644,9 +1854,84 @@ export const PortalShell: React.FC<{
       .then((sec) => setUserSecurity(sec))
       .catch(() => setUserSecurity(null));
 
+    return () => {
+      privCancelled = true;
+      counselorCancelled = true;
+      if (privUnsub) privUnsub();
+      if (counselorUnsub) counselorUnsub();
+      unsubs.forEach((u) => u());
+    };
+  }, [
+    user.uid,
+    user.role,
+    user.schoolId,
+    user.orgDomain,
+    user.email,
+    user.parentEnrollmentId,
+    gateBlocked,
+  ]);
+
+  // Tier 2A: Governance, Audit & Role-Request Listeners (deferred until idle / tab visit)
+  useEffect(() => {
+    if (gateBlocked || !needGovernanceListeners) return;
+    const unsubs: Array<() => void> = [];
+    if (user.role === 'MANAGER') {
+      unsubs.push(subscribeCollection<TrustedItMarker>('trustedIts', [], setTrustedIts));
+      unsubs.push(subscribeCollection<WellbeingRequest>('wellbeingRequests', [], setWellbeingRequests));
+      unsubs.push(subscribeCollection<AuditLogEntry>('auditLogs', [], setAuditLogs));
+      unsubs.push(subscribeCollection<CounselorMarker>('counselors', [], setCounselors));
+      unsubs.push(subscribeCollection<SchoolConnectionRequest>('schoolConnectionRequests', [], setConnectionRequests));
+      unsubs.push(subscribeCollection<PrivateCampusJoinRequest>('privateCampusJoinRequests', [], setPrivateCampusRequests));
+      unsubs.push(subscribeCollection<RoleUpgradeRequest>('roleUpgradeRequests', [], setRoleUpgradeRequests));
+      unsubs.push(subscribeCollection<AIPrivilegeRule>('aiPrivileges', [], setAiPrivileges));
+      unsubs.push(subscribeCollection<SchoolSecret>('schoolSecrets', [], setSchoolSecrets));
+      unsubs.push(subscribeCollection<ParentEnrollment>('parentEnrollments', [], setParentEnrollments));
+      unsubs.push(subscribeCollection<ModerationLogEntry>('moderationLogs', [], setModerationLogs));
+    } else if (user.role === 'ADMINISTRATOR') {
+      const adminScope = user.schoolId || '';
+      unsubs.push(subscribeCollection<WellbeingRequest>('wellbeingRequests', [], setWellbeingRequests));
+      unsubs.push(subscribeCollection<CounselorMarker>('counselors', [], setCounselors));
+      unsubs.push(subscribeCollection<ModerationLogEntry>('moderationLogs', [], setModerationLogs));
+      unsubs.push(
+        subscribeCollection<ParentEnrollment>('parentEnrollments', [], (items) =>
+          setParentEnrollments(items.filter((pe) => !adminScope || !pe.schoolId || pe.schoolId === adminScope))
+        )
+      );
+    } else {
+      unsubs.push(
+        subscribeCollection<SchoolConnectionRequest>(
+          'schoolConnectionRequests',
+          [where('requesterUid', '==', user.uid)],
+          setConnectionRequests
+        )
+      );
+      unsubs.push(
+        subscribeCollection<PrivateCampusJoinRequest>(
+          'privateCampusJoinRequests',
+          [where('applicantUid', '==', user.uid)],
+          setPrivateCampusRequests
+        )
+      );
+      unsubs.push(
+        subscribeCollection<RoleUpgradeRequest>(
+          'roleUpgradeRequests',
+          [where('requesterUid', '==', user.uid)],
+          setRoleUpgradeRequests
+        )
+      );
+    }
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [gateBlocked, needGovernanceListeners, user.uid, user.role, user.schoolId]);
+
+  // Tier 2B: Business Hub, API Keys, Webhooks, ERP, Fees & Support Tickets (attach on tab visit, stay warm)
+  useEffect(() => {
+    if (gateBlocked || !needBusinessListeners) return;
+    const unsubs: Array<() => void> = [];
+    const isParent = user.role === 'PARENT';
     if (user.role === 'MANAGER') {
       unsubs.push(subscribeCollection<FeeInvoice>('feeInvoices', [], setFeeInvoices));
-      unsubs.push(subscribeCollection<ModerationLogEntry>('moderationLogs', [], setModerationLogs));
       unsubs.push(
         onSnapshot(
           doc(db, 'businessConfig', 'business_readiness'),
@@ -1660,6 +1945,10 @@ export const PortalShell: React.FC<{
             });
           },
           (err) => {
+            if (isFirestoreAssertionError(err)) {
+              recoverFromFirestoreAssertion(err);
+              return;
+            }
             recordListenerHealth({
               collection: 'businessConfig/business_readiness',
               status: err.message.toLowerCase().includes('offline') ? 'OFFLINE' : 'ERROR',
@@ -1687,14 +1976,18 @@ export const PortalShell: React.FC<{
           setFeeInvoices(items.filter((f) => !adminScope || !f.schoolId || f.schoolId === adminScope))
         )
       );
-      unsubs.push(subscribeCollection<ModerationLogEntry>('moderationLogs', [], setModerationLogs));
       unsubs.push(
         onSnapshot(
           doc(db, 'businessConfig', 'business_readiness'),
           (snap) => {
             setBusinessConfig(snap.exists() ? (snap.data() as BusinessSetupConfig) : null);
           },
-          () => {}
+          (err) => {
+            if (isFirestoreAssertionError(err)) {
+              recoverFromFirestoreAssertion(err);
+              return;
+            }
+          }
         )
       );
       unsubs.push(
@@ -1712,13 +2005,6 @@ export const PortalShell: React.FC<{
           setSchoolPilotPipeline(items.filter((l) => !adminScope || l.schoolName === user.schoolName))
         )
       );
-      setApiKeys([]);
-      setWebhookEndpoints([]);
-      setWebhookDeliveries([]);
-      setErpConnectors([]);
-      setErpSyncJobs([]);
-      setBusinessLedgerEntries([]);
-      setMarketTestInterviews([]);
     } else if (user.role === 'TEACHER') {
       unsubs.push(
         subscribeCollection<CampusSupportTicket>(
@@ -1727,18 +2013,6 @@ export const PortalShell: React.FC<{
           setCampusSupportTickets
         )
       );
-      setFeeInvoices([]);
-      setModerationLogs([]);
-      setBusinessConfig(null);
-      setPartnerLicenses([]);
-      setApiKeys([]);
-      setWebhookEndpoints([]);
-      setWebhookDeliveries([]);
-      setErpConnectors([]);
-      setErpSyncJobs([]);
-      setBusinessLedgerEntries([]);
-      setSchoolPilotPipeline([]);
-      setMarketTestInterviews([]);
     } else if (isParent && user.email) {
       unsubs.push(
         subscribeCollection<FeeInvoice>(
@@ -1747,42 +2021,11 @@ export const PortalShell: React.FC<{
           setFeeInvoices
         )
       );
-      setModerationLogs([]);
-      setBusinessConfig(null);
-      setPartnerLicenses([]);
-      setApiKeys([]);
-      setWebhookEndpoints([]);
-      setWebhookDeliveries([]);
-      setErpConnectors([]);
-      setErpSyncJobs([]);
-      setBusinessLedgerEntries([]);
-      setSchoolPilotPipeline([]);
-      setMarketTestInterviews([]);
-      setCampusSupportTickets([]);
-    } else {
-      setFeeInvoices([]);
-      setModerationLogs([]);
-      setBusinessConfig(null);
-      setPartnerLicenses([]);
-      setApiKeys([]);
-      setWebhookEndpoints([]);
-      setWebhookDeliveries([]);
-      setErpConnectors([]);
-      setErpSyncJobs([]);
-      setBusinessLedgerEntries([]);
-      setSchoolPilotPipeline([]);
-      setMarketTestInterviews([]);
-      setCampusSupportTickets([]);
     }
-
     return () => {
-      privCancelled = true;
-      counselorCancelled = true;
-      if (privUnsub) privUnsub();
-      if (counselorUnsub) counselorUnsub();
       unsubs.forEach((u) => u());
     };
-  }, [user, gateBlocked]);
+  }, [gateBlocked, needBusinessListeners, user.uid, user.role, user.schoolId, user.schoolName, user.email]);
 
   // Periodically save lightweight offline IndexedDB snapshot while online
   useEffect(() => {
@@ -2232,6 +2475,8 @@ export const PortalShell: React.FC<{
       ? 'Manager Terminal'
       : activeTab === 'cloud_sync'
       ? 'Cloud Sync Hub'
+      : activeTab === 'release_updates'
+      ? 'Release Updates Console'
       : activeTab === 'subscription'
       ? 'My School Subscription & Support'
       : activeTab === 'parent_notes'
@@ -2537,38 +2782,72 @@ export const PortalShell: React.FC<{
           )}
 
           {/* Navigation */}
-          <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-            {isTeacherStudio && !sidebarCollapsed && (
-              <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Workspaces
-              </div>
-            )}
-            {navItems.map((item) => {
+          <nav className="flex-1 overflow-y-auto px-3 py-3" aria-label="Portal navigation">
+            {navItems.map((item, idx) => {
               const active = activeTab === item.id;
+              const prevGroup = idx > 0 ? navItems[idx - 1].group : undefined;
+              const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? palette.activeNav
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/70'
-                  }`}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate whitespace-nowrap">{item.label}</span>}
-                </button>
+                <React.Fragment key={item.id}>
+                  {showGroupHeader && !sidebarCollapsed && (
+                    <div
+                      className={`px-2.5 pb-1 text-[10px] font-bold tracking-wider uppercase text-slate-400 dark:text-slate-500 ${
+                        idx > 0 ? 'mt-3 border-t border-slate-100 pt-3 dark:border-slate-800/80' : 'pt-0.5'
+                      }`}
+                    >
+                      {item.group}
+                    </div>
+                  )}
+                  {showGroupHeader && sidebarCollapsed && idx > 0 && (
+                    <div className="my-2 border-t border-slate-100 dark:border-slate-800/80" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-current={active ? 'page' : undefined}
+                    className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                      active
+                        ? palette.activeNav
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                    } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0" />
+                    {!sidebarCollapsed && <span className="truncate whitespace-nowrap">{item.label}</span>}
+                  </button>
+                </React.Fragment>
               );
             })}
           </nav>
 
           {/* Bottom Utility Links */}
           <div className="space-y-1 border-t border-slate-100 px-3 py-3 dark:border-slate-800">
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab(user.role === 'PARENT' ? 'home_hub' : 'overview');
+                  setMobileMenuOpen(false);
+                }}
+                className="group mb-2 flex w-full items-center gap-2.5 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-50/70 p-2 text-left transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:bg-slate-800/80"
+              >
+                <PortalMemphisFigure
+                  role={user.role}
+                  className="h-12 w-16 shrink-0 rounded-lg border-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-white">
+                    {PORTAL_MEMPHIS_FIGURES[user.role].label}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                    {PORTAL_MEMPHIS_FIGURES[user.role].tagline}
+                  </div>
+                </div>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -2620,9 +2899,9 @@ export const PortalShell: React.FC<{
         {/* Main Content Wrapper */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar (3 zones) */}
-          <header className="safe-top sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md dark:border-slate-800 dark:bg-[#111B2E]/90 sm:px-6">
+          <header className="safe-top sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b border-slate-200 bg-white/90 px-3 py-2.5 backdrop-blur-md dark:border-slate-800 dark:bg-[#111B2E]/90 sm:gap-3 sm:px-6 sm:py-3">
             {/* Left: Mobile Trigger & Active Class/Breadcrumb */}
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 md:flex-initial">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -2673,9 +2952,9 @@ export const PortalShell: React.FC<{
             </div>
 
             {/* Center: Global Search + Quick Jump */}
-            <div className="relative hidden max-w-md flex-1 items-center gap-2 md:flex">
-              <div className="flex flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-1.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/15 dark:border-slate-700 dark:bg-slate-950/80 dark:focus-within:border-blue-400 dark:focus-within:bg-slate-950">
-                <Search className="h-3.5 w-3.5 text-slate-400" />
+            <div className="relative hidden min-w-0 max-w-sm flex-1 items-center gap-2 md:flex lg:max-w-md">
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-1.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/15 dark:border-slate-700 dark:bg-slate-950/80 dark:focus-within:border-blue-400 dark:focus-within:bg-slate-950">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -2722,9 +3001,9 @@ export const PortalShell: React.FC<{
             </div>
 
             {/* Right: Actions & User Identity */}
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <PWAInstallButton compact />
-              <span className="hidden font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400 sm:inline">
+              <span className="hidden whitespace-nowrap font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400 xl:inline">
                 {clockText}
               </span>
 
@@ -2733,7 +3012,7 @@ export const PortalShell: React.FC<{
                 onClick={() => setShowPrivatePad(true)}
                 aria-label="Open Private Notes Pad"
                 title="Private Notes Pad (Personal & Saved)"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
               >
                 <StickyNote className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">Notes</span>
@@ -2750,7 +3029,7 @@ export const PortalShell: React.FC<{
                   onClick={() => setShowRightInspector((v) => !v)}
                   aria-label="Toggle right inspector"
                   title="Toggle Class Inspector & Shared Files"
-                  className={`hidden rounded-xl border p-2 transition xl:inline-flex ${
+                  className={`hidden shrink-0 rounded-xl border p-2 transition xl:inline-flex ${
                     showRightInspector
                       ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -2765,7 +3044,7 @@ export const PortalShell: React.FC<{
                 onClick={() => lockPortalScreen('manual')}
                 aria-label="Lock Screen for Privacy"
                 title="Lock screen & clear transient Workspace OAuth memory"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Lock className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden xl:inline">Lock</span>
@@ -2835,7 +3114,7 @@ export const PortalShell: React.FC<{
               <button
                 type="button"
                 onClick={() => setActiveTab('profile')}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800"
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800"
               >
                 {user.photoURL && !avatarFailed ? (
                   <img
@@ -2871,7 +3150,7 @@ export const PortalShell: React.FC<{
               className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-300 bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md sm:px-6"
             >
               <div className="flex items-center gap-2.5">
-                <Bell className="h-4 w-4 shrink-0 animate-bounce" />
+                <Bell className="h-4 w-4 shrink-0 animate-bounce motion-reduce:animate-none" />
                 <span>
                   BELL ALARM ({activeRingingReminder.volumePct}%): {activeRingingReminder.title}
                   {activeRingingReminder.notes ? ` — ${activeRingingReminder.notes}` : ''}
@@ -3054,69 +3333,97 @@ export const PortalShell: React.FC<{
             )}
 
             {isTeacherStudio && activeTab === 'overview' && (
-              <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="mb-6 grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <button
                   type="button"
                   onClick={() => setActiveTab('gradebook')}
-                  className="glass-card flex h-full items-start justify-between gap-3 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-300 dark:hover:border-blue-700"
+                  className="glass-card flex h-full flex-col justify-between gap-2.5 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-300 dark:hover:border-blue-700"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-blue-700 dark:text-blue-400">
                       Assessment Studio
+                    </span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400">
+                      <Award className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-display text-2xl font-bold leading-none tabular-nums text-slate-900 dark:text-white">
+                      {assessments.length}
                     </div>
-                    <div className="mt-1 font-display text-base font-bold leading-snug tabular-nums text-slate-900 sm:text-lg dark:text-white">
-                      {assessments.length} Tests · {inspectorPendingSubmissions.length} To Grade
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                      {inspectorPendingSubmissions.length} pending grading
                     </div>
                   </div>
-                  <Award className="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('library')}
-                  className="glass-card flex h-full items-start justify-between gap-3 p-4 text-left transition hover:-translate-y-0.5 hover:border-sky-300 dark:hover:border-sky-700"
+                  className="glass-card flex h-full flex-col justify-between gap-2.5 p-4 text-left transition hover:-translate-y-0.5 hover:border-sky-300 dark:hover:border-sky-700"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                      Library &amp; Resource Studio
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-sky-700 dark:text-sky-400">
+                      Library &amp; Resources
+                    </span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
+                      <BookOpen className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-display text-2xl font-bold leading-none tabular-nums text-slate-900 dark:text-white">
+                      {books.length}
                     </div>
-                    <div className="mt-1 font-display text-base font-bold leading-snug tabular-nums text-slate-900 sm:text-lg dark:text-white">
-                      {books.length} Books · {driveResources.length} Course Files
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                      {driveResources.length} course files stored
                     </div>
                   </div>
-                  <BookOpen className="mt-0.5 h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('class_chat')}
-                  className="glass-card flex h-full items-start justify-between gap-3 p-4 text-left transition hover:-translate-y-0.5 hover:border-teal-300 dark:hover:border-teal-700"
+                  className="glass-card flex h-full flex-col justify-between gap-2.5 p-4 text-left transition hover:-translate-y-0.5 hover:border-teal-300 dark:hover:border-teal-700"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-teal-700 dark:text-teal-400">
                       Live Class Chat
+                    </span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400">
+                      <MessageSquare className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-display text-2xl font-bold leading-none tabular-nums text-slate-900 dark:text-white">
+                      {classMessages.length}
                     </div>
-                    <div className="mt-1 font-display text-base font-bold leading-snug tabular-nums text-slate-900 sm:text-lg dark:text-white">
-                      {classMessages.length} Channel Notes
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                      Channel messages synced
                     </div>
                   </div>
-                  <MessageSquare className="mt-0.5 h-5 w-5 shrink-0 text-teal-600 dark:text-teal-400" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('attendance')}
-                  className="glass-card flex h-full items-start justify-between gap-3 p-4 text-left transition hover:-translate-y-0.5 hover:border-emerald-300 dark:hover:border-emerald-700"
+                  className="glass-card flex h-full flex-col justify-between gap-2.5 p-4 text-left transition hover:-translate-y-0.5 hover:border-emerald-300 dark:hover:border-emerald-700"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                       SmartAttend QR
+                    </span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+                      <QrCode className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-display text-2xl font-bold leading-none tabular-nums text-slate-900 dark:text-white">
+                      {attendanceSessions.filter((s) => s.status === 'OPEN').length}
                     </div>
-                    <div className="mt-1 font-display text-base font-bold leading-snug tabular-nums text-slate-900 sm:text-lg dark:text-white">
-                      {attendanceSessions.filter((s) => s.status === 'OPEN').length} Open Sessions
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                      Open check-in sessions
                     </div>
                   </div>
-                  <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 </button>
               </div>
             )}
@@ -3125,6 +3432,7 @@ export const PortalShell: React.FC<{
               moduleName={activeNavLabel}
               onReset={() => setActiveTab(user.role === 'PARENT' ? 'home_hub' : 'overview')}
             >
+            <React.Suspense fallback={<LazyModuleFallback label={`Loading ${activeNavLabel}...`} />}>
             {activeTab === 'overview' && (
               <div className="space-y-6">
                 <OverviewDashboard
@@ -3166,13 +3474,26 @@ export const PortalShell: React.FC<{
             )}
 
             {activeTab === 'cloud_sync' && user.role === 'MANAGER' && (
-              <CloudSyncHubView
-                user={user}
-                palette={palette}
-                notify={notify}
-                onNavigateTab={setActiveTab}
-                onOpenPrivateNotes={() => setShowPrivatePad(true)}
-              />
+              <React.Suspense fallback={<LazyModuleFallback label="Loading Cloud Sync Hub..." />}>
+                <CloudSyncHubView
+                  user={user}
+                  palette={palette}
+                  notify={notify}
+                  onNavigateTab={setActiveTab}
+                  onOpenPrivateNotes={() => setShowPrivatePad(true)}
+                />
+              </React.Suspense>
+            )}
+
+            {activeTab === 'release_updates' && user.role === 'MANAGER' && (
+              <React.Suspense fallback={<LazyModuleFallback label="Loading Release Updates Console..." />}>
+                <ReleaseUpdatesManagerView
+                  user={user}
+                  notify={notify}
+                  askConfirm={setConfirmDialog}
+                  feedError={releaseFeedError}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'integrated_schools' && user.role === 'MANAGER' && (
@@ -3197,26 +3518,28 @@ export const PortalShell: React.FC<{
             )}
 
             {activeTab === 'terminal' && user.role === 'MANAGER' && (
-              <ManagerTerminalView
-                user={user}
-                palette={palette}
-                notify={notify}
-                askConfirm={setConfirmDialog}
-                allUsers={allUsers}
-                trustedIts={trustedIts}
-                schools={schools}
-                auditLogs={auditLogs}
-                roleUpgradeRequests={roleUpgradeRequests}
-                supportTickets={campusSupportTickets}
-                pilotLeads={schoolPilotPipeline}
-                classes={classes}
-                feeInvoices={feeInvoices}
-                partnerLicenses={partnerLicenses}
-                apiKeys={apiKeys}
-                webhookEndpoints={webhookEndpoints}
-                erpConnectors={erpConnectors}
-                onNavigateTab={setActiveTab}
-              />
+              <React.Suspense fallback={<LazyModuleFallback label="Loading Manager Terminal..." />}>
+                <ManagerTerminalView
+                  user={user}
+                  palette={palette}
+                  notify={notify}
+                  askConfirm={setConfirmDialog}
+                  allUsers={allUsers}
+                  trustedIts={trustedIts}
+                  schools={schools}
+                  auditLogs={auditLogs}
+                  roleUpgradeRequests={roleUpgradeRequests}
+                  supportTickets={campusSupportTickets}
+                  pilotLeads={schoolPilotPipeline}
+                  classes={classes}
+                  feeInvoices={feeInvoices}
+                  partnerLicenses={partnerLicenses}
+                  apiKeys={apiKeys}
+                  webhookEndpoints={webhookEndpoints}
+                  erpConnectors={erpConnectors}
+                  onNavigateTab={setActiveTab}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'actions' && user.role !== 'ADMINISTRATOR' && (
@@ -3464,17 +3787,19 @@ export const PortalShell: React.FC<{
             />
           )}
 
-          {activeTab === 'global_schools' && (
-            <GlobalSchoolsView
-              user={user}
-              palette={palette}
-              notify={notify}
-              askConfirm={setConfirmDialog}
-              schools={schools}
-              permissions={effectivePermissions}
-              connectionRequests={connectionRequests}
-              privateCampusRequests={privateCampusRequests}
-            />
+          {activeTab === 'global_schools' && user.role !== 'TEACHER' && user.role !== 'PARENT' && (
+            <React.Suspense fallback={<LazyModuleFallback label="Loading Global Schools Map..." />}>
+              <GlobalSchoolsView
+                user={user}
+                palette={palette}
+                notify={notify}
+                askConfirm={setConfirmDialog}
+                schools={schools}
+                permissions={effectivePermissions}
+                connectionRequests={connectionRequests}
+                privateCampusRequests={privateCampusRequests}
+              />
+            </React.Suspense>
           )}
 
           {activeTab === 'trust_center' && (
@@ -3541,32 +3866,34 @@ export const PortalShell: React.FC<{
 
           {activeTab === 'business_hub' && user.role === 'MANAGER' && (
             <div className="space-y-6">
-              <BusinessIntegrationHubView
-                user={user}
-                palette={palette}
-                notify={notify}
-                askConfirm={setConfirmDialog}
-                schools={schools}
-                allUsers={allUsers}
-                classes={classes}
-                invoices={feeInvoices}
-                systemSettings={systemGovernance}
-                businessConfig={businessConfig}
-                partnerLicenses={partnerLicenses}
-                apiKeys={apiKeys}
-                webhookEndpoints={webhookEndpoints}
-                webhookDeliveries={webhookDeliveries}
-                erpConnectors={erpConnectors}
-                erpSyncJobs={erpSyncJobs}
-                entitlements={campusEntitlements}
-                onRequestUpgrade={handleCampusUpgradeRequest}
-                onOpenSubscription={() => setActiveTab('business_hub')}
-                ledgerEntries={businessLedgerEntries}
-                pilotLeads={schoolPilotPipeline}
-                marketInterviews={marketTestInterviews}
-                supportTickets={campusSupportTickets}
-                onNavigateTab={setActiveTab}
-              />
+              <React.Suspense fallback={<LazyModuleFallback label="Loading Business & API Hub..." />}>
+                <BusinessIntegrationHubView
+                  user={user}
+                  palette={palette}
+                  notify={notify}
+                  askConfirm={setConfirmDialog}
+                  schools={schools}
+                  allUsers={allUsers}
+                  classes={classes}
+                  invoices={feeInvoices}
+                  systemSettings={systemGovernance}
+                  businessConfig={businessConfig}
+                  partnerLicenses={partnerLicenses}
+                  apiKeys={apiKeys}
+                  webhookEndpoints={webhookEndpoints}
+                  webhookDeliveries={webhookDeliveries}
+                  erpConnectors={erpConnectors}
+                  erpSyncJobs={erpSyncJobs}
+                  entitlements={campusEntitlements}
+                  onRequestUpgrade={handleCampusUpgradeRequest}
+                  onOpenSubscription={() => setActiveTab('business_hub')}
+                  ledgerEntries={businessLedgerEntries}
+                  pilotLeads={schoolPilotPipeline}
+                  marketInterviews={marketTestInterviews}
+                  supportTickets={campusSupportTickets}
+                  onNavigateTab={setActiveTab}
+                />
+              </React.Suspense>
               <ManagerSlaAndSandboxPanel
                 user={user}
                 palette={palette}
@@ -3988,15 +4315,17 @@ export const PortalShell: React.FC<{
                             {unlinkingCampus ? 'Unlinking...' : 'Unlink Partner School'}
                           </button>
                         )}
-                      {user.role !== 'ADMINISTRATOR' && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('global_schools')}
-                          className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                        >
-                          Find / Connect School
-                        </button>
-                      )}
+                      {user.role !== 'ADMINISTRATOR' &&
+                        user.role !== 'TEACHER' &&
+                        user.role !== 'PARENT' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('global_schools')}
+                            className="font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            Find / Connect School
+                          </button>
+                        )}
                     </div>
                   </div>
                 </div>
@@ -4739,6 +5068,16 @@ export const PortalShell: React.FC<{
                   </div>
                 </div>
               </div>
+
+              <AppUpdatesSettingsPanel
+                beforeReload={async () => {
+                  await flushOfflineOutbox(user);
+                }}
+                onDataRefresh={handleLiveDataRefresh}
+                notify={notify}
+                isManager={user.role === 'MANAGER'}
+                onOpenManagerConsole={() => setActiveTab('release_updates')}
+              />
             </div>
           )}
 
@@ -4759,6 +5098,7 @@ export const PortalShell: React.FC<{
               </div>
             </div>
           )}
+            </React.Suspense>
             </ModuleErrorBoundary>
             </PortalRoleArtProvider>
           </main>
@@ -5112,23 +5452,49 @@ export const PortalShell: React.FC<{
       {/* Mobile Quick-Access Bottom Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-md dark:border-slate-800 dark:bg-[#111B2E]/95 lg:hidden"
+        className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t border-slate-200 bg-white/95 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-md dark:border-slate-800 dark:bg-[#111B2E]/95 lg:hidden"
       >
-        {(user.role === 'PARENT'
-          ? [
-              navItems[0],
-              navItems.find((n) => n.id === 'parent_grades') || navItems[1],
-              navItems.find((n) => n.id === 'parent_ai') || navItems[2],
-              navItems.find((n) => n.id === 'schoolconnect') || navItems[3],
-            ]
-          : [
-              navItems[0],
-              navItems.find((n) => n.id === 'gradebook' || n.id === 'assignments') || navItems[1],
-              navItems.find((n) => n.id === 'library') || navItems[2],
-              navItems.find((n) => n.id === 'class_chat') || navItems[3],
-            ]
+        {(
+          (
+            {
+              MANAGER: [
+                { id: 'overview', label: 'Overview' },
+                { id: 'integrated_schools', label: 'Schools' },
+                { id: 'business_hub', label: 'Business' },
+                { id: 'terminal', label: 'Terminal' },
+              ],
+              TEACHER: [
+                { id: 'overview', label: 'Overview' },
+                { id: 'classes', label: 'Classes' },
+                { id: 'gradebook', label: 'Grades' },
+                { id: 'class_chat', label: 'Chat' },
+              ],
+              ADMINISTRATOR: [
+                { id: 'overview', label: 'Overview' },
+                { id: 'classes', label: 'Classes' },
+                { id: 'gradebook', label: 'Grades' },
+                { id: 'fees', label: 'Fees' },
+              ],
+              STUDENT: [
+                { id: 'overview', label: 'Overview' },
+                { id: 'learning', label: 'Learning' },
+                { id: 'ai_studio', label: 'Studio' },
+                { id: 'class_chat', label: 'Chat' },
+              ],
+              PARENT: [
+                { id: 'home_hub', label: 'Home' },
+                { id: 'parent_grades', label: 'Grades' },
+                { id: 'parent_ai', label: 'Advisor' },
+                { id: 'schoolconnect', label: 'Notices' },
+              ],
+            } as Record<UserRole, { id: PortalTab; label: string }[]>
+          )[user.role] || []
         )
-          .filter(Boolean)
+          .map((spec) => {
+            const item = navItems.find((n) => n.id === spec.id);
+            return item ? { ...item, shortLabel: spec.label } : null;
+          })
+          .filter((entry): entry is NavItem & { shortLabel: string } => Boolean(entry))
           .map((item) => {
             const active = activeTab === item.id;
             return (
@@ -5136,22 +5502,23 @@ export const PortalShell: React.FC<{
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[10px] font-semibold ${
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1.5 py-1 text-[10px] font-semibold transition ${
                   active ? palette.primaryText : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <item.icon className="h-4 w-4" />
-                <span className="max-w-[68px] truncate">{item.label.split(' ')[0]}</span>
+                <item.icon className="h-4 w-4 shrink-0" />
+                <span className="max-w-full truncate whitespace-nowrap">{item.shortLabel}</span>
               </button>
             );
           })}
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
+          className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1.5 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
         >
-          <Menu className="h-4 w-4" />
-          <span>More</span>
+          <Menu className="h-4 w-4 shrink-0" />
+          <span className="whitespace-nowrap">More</span>
         </button>
       </nav>
 
@@ -5367,6 +5734,7 @@ export const PortalShell: React.FC<{
               notify('Two-Factor Authentication verified.', 'success');
             }}
             onSignOut={() => {
+              clearTwoFactorSession(user.uid);
               purgeSessionSensitiveStorage();
               void logoutSchoolSession();
             }}
@@ -5384,6 +5752,14 @@ export const PortalShell: React.FC<{
             }
           });
         }}
+      />
+
+      <AppUpdateToastBanner
+        beforeReload={async () => {
+          await flushOfflineOutbox(user);
+        }}
+        onDataRefresh={handleLiveDataRefresh}
+        notify={notify}
       />
     </div>
   );

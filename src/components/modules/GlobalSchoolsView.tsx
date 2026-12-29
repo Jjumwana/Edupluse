@@ -3125,7 +3125,7 @@ export const GlobalSchoolsView: React.FC<GlobalSchoolsViewProps> = ({
 
             {crawlingPortal ? (
               <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                <Sparkles className="mx-auto mb-2 h-6 w-6 animate-pulse text-indigo-500" />
+                <Sparkles className="mx-auto mb-2 h-6 w-6 animate-pulse motion-reduce:animate-none text-indigo-500" />
                 Inspecting public homepage &amp; admissions portals for {crawlTargetSchool.name}...
               </div>
             ) : crawlError ? (

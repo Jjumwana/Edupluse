@@ -940,18 +940,18 @@ export const AdminGovernanceView: React.FC<
           />
 
           {/* Clean Admin Campus Status ("Campus Belonging To") + Factory Reset Controls */}
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid items-stretch gap-5 lg:grid-cols-2">
+            <div className="flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-xs dark:border-slate-800 dark:bg-slate-900">
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Building2 className={`h-4 w-4 ${palette.primaryText}`} />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Building2 className={`h-4 w-4 shrink-0 ${palette.primaryText}`} />
                     <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
                       Admin Partner School Affiliation (Campus Belonging To)
                     </h3>
                   </div>
                   <span
-                    className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
+                    className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
                       user.schoolId || user.schoolName || user.policyMatchedSchoolId
                         ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -1001,7 +1001,7 @@ export const AdminGovernanceView: React.FC<
             </div>
 
             {/* Factory Reset — 4-Step Guided Security Verification */}
-            <div className="flex flex-col justify-between rounded-2xl border border-rose-300 bg-rose-50/40 p-5 text-xs dark:border-rose-900/60 dark:bg-rose-950/20">
+            <div className="flex h-full flex-col justify-between rounded-2xl border border-rose-300 bg-rose-50/40 p-5 text-xs dark:border-rose-900/60 dark:bg-rose-950/20">
               <div>
                 <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300">
                   <Trash2 className="h-4 w-4 shrink-0" />
@@ -1471,7 +1471,7 @@ export const AdminGovernanceView: React.FC<
                     onRequestUpgrade={onRequestUpgrade}
                     onOpenSubscription={onOpenSubscription}
                   >
-                    <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="space-y-2 bg-slate-50/70 p-3 dark:bg-slate-950/60">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-700 dark:text-slate-300">
                           Partner School Logo (Optional)
@@ -2904,7 +2904,7 @@ export const AdminGovernanceView: React.FC<
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[780px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <th className="py-2 pr-3 font-semibold">User</th>

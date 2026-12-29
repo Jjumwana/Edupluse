@@ -12,6 +12,7 @@ import {
   doc,
   enableNetwork,
   Firestore,
+  getDoc,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -20,6 +21,7 @@ import {
   persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { AccountKind, AccountStatus, UserRole } from '../types/academic';
 import {
   detectAccountIdentity,
   DetectedAccountIdentity,
@@ -57,8 +59,12 @@ export function isAllowedSchoolEmail(email: string | null | undefined): boolean 
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+const DEFAULT_FIRESTORE_DATABASE_ID = 'ai-studio-remixedupluseint-19204516-4afc-47e2-acd9-760fc90d3077';
 const rawNamedDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-const namedDbId = rawNamedDbId || undefined;
+export const FIRESTORE_DATABASE_ID =
+  rawNamedDbId && rawNamedDbId.trim() ? rawNamedDbId.trim() : DEFAULT_FIRESTORE_DATABASE_ID;
+export const FIRESTORE_TRANSPORT_MODE = 'force-long-polling' as const;
+const namedDbId = FIRESTORE_DATABASE_ID;
 
 function isFramedRuntime(): boolean {
   try {
@@ -66,6 +72,82 @@ function isFramedRuntime(): boolean {
   } catch {
     return true;
   }
+}
+
+export function isFirestoreAssertionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return /INTERNAL ASSERTION FAILED/i.test(msg) && /FIRESTORE|\bb815\b|\bca9\b/i.test(msg);
+}
+
+let fsAssertionRecoveryInFlight = false;
+const FS_ASSERT_RELOAD_KEY = 'edupulse_fs_assert_reload_ts';
+const FS_ASSERT_RELOAD_COOLDOWN_MS = 120_000;
+
+async function purgeFirestoreIndexedDbCaches(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const dbsFn = (indexedDB as { databases?: () => Promise<Array<{ name?: string }>> }).databases;
+    if (typeof dbsFn !== 'function') return;
+    const list = await dbsFn.call(indexedDB);
+    await Promise.all(
+      list
+        .map((entry) => entry?.name || '')
+        .filter((name) => name.startsWith('firestore/'))
+        .map(
+          (name) =>
+            new Promise<void>((resolve) => {
+              try {
+                const req = indexedDB.deleteDatabase(name);
+                req.onsuccess = () => resolve();
+                req.onerror = () => resolve();
+                req.onblocked = () => resolve();
+              } catch {
+                resolve();
+              }
+            })
+        )
+    );
+  } catch {
+    // Ignore unsupported indexedDB.databases() or privacy-mode restrictions
+  }
+}
+
+export function recoverFromFirestoreAssertion(error?: unknown): void {
+  if (typeof window === 'undefined' || fsAssertionRecoveryInFlight) return;
+  fsAssertionRecoveryInFlight = true;
+
+  let canAutoReload = false;
+  try {
+    const lastTs = Number(window.sessionStorage.getItem(FS_ASSERT_RELOAD_KEY) || '0');
+    if (!lastTs || Date.now() - lastTs > FS_ASSERT_RELOAD_COOLDOWN_MS) {
+      window.sessionStorage.setItem(FS_ASSERT_RELOAD_KEY, String(Date.now()));
+      canAutoReload = true;
+    }
+  } catch {
+    canAutoReload = false;
+  }
+
+  const runResetAndReload = () => {
+    void purgeFirestoreIndexedDbCaches().finally(() => {
+      window.location.reload();
+    });
+  };
+
+  if (canAutoReload) {
+    console.warn('Recovering Firestore sync after internal stream state mismatch...', error);
+    runResetAndReload();
+    return;
+  }
+
+  reportPortalError({
+    title: 'Database Sync Needs Refresh',
+    message:
+      'Live sync encountered an internal Firestore stream state mismatch and paused to protect your session. Reset sync cache and reload to reconnect cleanly.',
+    code: 'FS_STREAM_RESET',
+    category: 'DATABASE',
+    source: 'Live Sync Engine',
+    onRetry: runResetAndReload,
+  });
 }
 
 function createFirestoreInstance(): Firestore {
@@ -94,7 +176,7 @@ function createFirestoreInstance(): Firestore {
         namedDbId
       );
     } catch {
-      return namedDbId ? getFirestore(app, namedDbId) : getFirestore(app);
+      return getFirestore(app, namedDbId);
     }
   }
 }
@@ -538,34 +620,73 @@ export function isFirestoreOfflineError(error: unknown): boolean {
   );
 }
 
-let activeConnectionProbe: Promise<{ ok: boolean; error?: string }> | null = null;
+let activeConnectionProbe: Promise<{ ok: boolean; error?: string; latencyMs?: number }> | null = null;
+let lastProbeOk: boolean | null = null;
+let lastProbeLatencyMs: number | null = null;
+let lastProbeAt: string | null = null;
+let lastProbeError: string | null = null;
 
-export async function testFirestoreConnection(): Promise<{ ok: boolean; error?: string }> {
+export function getFirestoreRuntimeInfo() {
+  return {
+    projectId: firebaseConfig.projectId,
+    databaseId: FIRESTORE_DATABASE_ID,
+    configHasExplicitDbId: Boolean(rawNamedDbId && rawNamedDbId.trim()),
+    transportMode: FIRESTORE_TRANSPORT_MODE,
+    cacheMode: isFramedRuntime() ? 'memory' : 'persistent-multi-tab',
+    lastProbeOk,
+    lastProbeLatencyMs,
+    lastProbeAt,
+    lastProbeError,
+  };
+}
+
+export async function testFirestoreConnection(): Promise<{
+  ok: boolean;
+  error?: string;
+  latencyMs?: number;
+}> {
   if (activeConnectionProbe) {
     return activeConnectionProbe;
   }
 
-  const run = async (): Promise<{ ok: boolean; error?: string }> => {
-    const probe = async () => {
-      await enableNetwork(db).catch(() => {});
-      await getDocFromServer(doc(db, 'test', 'connection'));
-    };
+  const run = async (): Promise<{ ok: boolean; error?: string; latencyMs?: number }> => {
+    const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsed = () =>
+      Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start));
 
-    const retryDelaysMs = [450, 1100, 2200];
+    const retryDelaysMs = [350, 900];
     let lastOfflineMsg = '';
 
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       try {
-        await probe();
-        return { ok: true };
+        if (attempt > 0) {
+          await enableNetwork(db).catch(() => {});
+        }
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        const ms = elapsed();
+        lastProbeOk = true;
+        lastProbeLatencyMs = ms;
+        lastProbeAt = new Date().toISOString();
+        lastProbeError = null;
+        return { ok: true, latencyMs: ms };
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         if (!isFirestoreOfflineError(error)) {
-          return { ok: true };
+          const ms = elapsed();
+          lastProbeOk = true;
+          lastProbeLatencyMs = ms;
+          lastProbeAt = new Date().toISOString();
+          lastProbeError = null;
+          return { ok: true, latencyMs: ms };
         }
         lastOfflineMsg = msg;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          return { ok: false, error: msg };
+          const ms = elapsed();
+          lastProbeOk = false;
+          lastProbeLatencyMs = ms;
+          lastProbeAt = new Date().toISOString();
+          lastProbeError = msg;
+          return { ok: false, error: msg, latencyMs: ms };
         }
         if (attempt < retryDelaysMs.length) {
           await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
@@ -573,8 +694,13 @@ export async function testFirestoreConnection(): Promise<{ ok: boolean; error?: 
       }
     }
 
+    const ms = elapsed();
+    lastProbeOk = false;
+    lastProbeLatencyMs = ms;
+    lastProbeAt = new Date().toISOString();
+    lastProbeError = lastOfflineMsg || 'Firestore client is offline.';
     console.warn('Firestore appears offline. Switched to resilient local cache mode.');
-    return { ok: false, error: lastOfflineMsg || 'Firestore client is offline.' };
+    return { ok: false, error: lastProbeError, latencyMs: ms };
   };
 
   activeConnectionProbe = run().finally(() => {
@@ -631,6 +757,9 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+  if (isFirestoreAssertionError(error)) {
+    recoverFromFirestoreAssertion(error);
+  }
   console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
@@ -753,8 +882,8 @@ async function runExclusiveAuthPopup<T>(
     try {
       await auth.authStateReady().catch(() => {});
       const sinceLastMs = Date.now() - lastAuthPopupSettledAt;
-      if (sinceLastMs < 220) {
-        await new Promise((resolve) => setTimeout(resolve, 220 - sinceLastMs));
+      if (sinceLastMs < 40) {
+        await new Promise((resolve) => setTimeout(resolve, 40 - sinceLastMs));
       }
       return await operation();
     } finally {
@@ -805,6 +934,30 @@ export async function signInWithSchoolGoogle(): Promise<{
 }
 
 // Step 1B: Verified Microsoft Account Sign-In with Per-Campus Domain & Server Lock
+const MS_GOV_CACHE_KEY = 'edupulse_ms_gov_cache';
+const MS_GOV_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+interface CachedMsGovConfig {
+  microsoftTenantId?: string;
+  microsoftMultiTenant?: boolean;
+  microsoftAllowedDomains?: string[];
+  cachedAt: number;
+}
+
+function readCachedMsGovConfig(): CachedMsGovConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(MS_GOV_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedMsGovConfig;
+    if (!parsed || typeof parsed.cachedAt !== 'number') return null;
+    if (Date.now() - parsed.cachedAt > MS_GOV_CACHE_TTL_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithSchoolMicrosoft(options?: {
   schoolId?: string;
   schoolName?: string;
@@ -819,23 +972,39 @@ export async function signInWithSchoolMicrosoft(options?: {
     try {
       let resolvedOptions = options;
       if (!resolvedOptions?.tenantId && typeof window !== 'undefined') {
-        try {
-          const govSnap = await getDocFromServer(doc(db, 'systemSettings', 'governance'));
-          if (govSnap.exists()) {
-            const data = govSnap.data() as {
-              microsoftTenantId?: string;
-              microsoftMultiTenant?: boolean;
-              microsoftAllowedDomains?: string[];
-            };
-            resolvedOptions = {
-              ...options,
-              tenantId: options?.tenantId || data.microsoftTenantId,
-              multiTenant: options?.multiTenant ?? data.microsoftMultiTenant ?? true,
-              allowedDomains: options?.allowedDomains || data.microsoftAllowedDomains,
-            };
-          }
-        } catch {
-          // Pre-auth read falls back cleanly to campus selection or multi-tenant endpoint
+        const cachedGov = readCachedMsGovConfig();
+        if (cachedGov) {
+          resolvedOptions = {
+            ...options,
+            tenantId: options?.tenantId || cachedGov.microsoftTenantId,
+            multiTenant: options?.multiTenant ?? cachedGov.microsoftMultiTenant ?? true,
+            allowedDomains: options?.allowedDomains || cachedGov.microsoftAllowedDomains,
+          };
+        } else {
+          // Non-blocking short cache refresh so Microsoft popup opens immediately
+          void getDoc(doc(db, 'systemSettings', 'governance'))
+            .then((govSnap) => {
+              if (!govSnap.exists()) return;
+              const data = govSnap.data() as CachedMsGovConfig;
+              try {
+                window.localStorage.setItem(
+                  MS_GOV_CACHE_KEY,
+                  JSON.stringify({
+                    microsoftTenantId: data.microsoftTenantId,
+                    microsoftMultiTenant: data.microsoftMultiTenant,
+                    microsoftAllowedDomains: data.microsoftAllowedDomains,
+                    cachedAt: Date.now(),
+                  })
+                );
+              } catch {
+                // Ignore storage write error
+              }
+            })
+            .catch(() => {});
+          resolvedOptions = {
+            ...options,
+            multiTenant: options?.multiTenant ?? true,
+          };
         }
       }
 
@@ -874,20 +1043,28 @@ export async function signInWithSchoolMicrosoft(options?: {
         );
       }
 
-      // Server-side token & domain policy verification
-      const idToken = await result.user.getIdToken(true);
-      const verifyRes = await fetch('/api/auth/verify-microsoft', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          schoolId: resolvedOptions?.schoolId || '',
-          expectedTenantId: resolvedOptions?.tenantId || '',
-          allowedDomains: allowedList,
-        }),
-      });
+      // Reuse fresh popup ID token instead of forcing an extra network token refresh
+      const idToken = await getFreshIdToken(result.user, false);
+      const verifyController = new AbortController();
+      const verifyTimer = setTimeout(() => verifyController.abort(), 8000);
+      let verifyRes: globalThis.Response;
+      try {
+        verifyRes = await fetch('/api/auth/verify-microsoft', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            schoolId: resolvedOptions?.schoolId || '',
+            expectedTenantId: resolvedOptions?.tenantId || '',
+            allowedDomains: allowedList,
+          }),
+          signal: verifyController.signal,
+        });
+      } finally {
+        clearTimeout(verifyTimer);
+      }
       if (!verifyRes.ok) {
         const errData = (await verifyRes.json().catch(() => ({}))) as { error?: string };
         cachedWorkspaceToken = null;
@@ -1323,6 +1500,134 @@ export async function reconnectWorkspaceOAuth(group: WorkspaceScopeGroup = 'all'
   return connectWorkspaceScopes(group);
 }
 
+const PROFILE_CACHE_PREFIX = 'edupulse_profile_cache_';
+const PROFILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface CachedUserProfileSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: AccountStatus;
+  schoolId?: string;
+  schoolName?: string;
+  photoURL?: string;
+  orgDomain?: string;
+  accountKind?: AccountKind;
+  authProvider?: string;
+  preferredLanguage?: string;
+  preferredTimezone?: string;
+  lowBandwidthMode?: boolean;
+  linkedStudentIds?: string[];
+  cachedAt: number;
+}
+
+export function readCachedUserProfile(uid: string): CachedUserProfileSummary | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = window.localStorage.getItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedUserProfileSummary;
+    if (!parsed || parsed.uid !== uid || !parsed.email || !parsed.role || !parsed.status) {
+      return null;
+    }
+    if (typeof parsed.cachedAt !== 'number' || Date.now() - parsed.cachedAt > PROFILE_CACHE_TTL_MS) {
+      window.localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedUserProfile(profile: {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: AccountStatus;
+  schoolId?: string;
+  schoolName?: string;
+  photoURL?: string;
+  orgDomain?: string;
+  accountKind?: AccountKind;
+  authProvider?: string;
+  preferredLanguage?: string;
+  preferredTimezone?: string;
+  lowBandwidthMode?: boolean;
+  linkedStudentIds?: string[];
+}): void {
+  if (typeof window === 'undefined' || !profile?.uid) return;
+  try {
+    const payload: CachedUserProfileSummary = {
+      uid: profile.uid,
+      email: profile.email,
+      displayName: profile.displayName,
+      role: profile.role,
+      status: profile.status,
+      ...(profile.schoolId ? { schoolId: profile.schoolId } : {}),
+      ...(profile.schoolName ? { schoolName: profile.schoolName } : {}),
+      ...(profile.photoURL ? { photoURL: profile.photoURL } : {}),
+      ...(profile.orgDomain ? { orgDomain: profile.orgDomain } : {}),
+      ...(profile.accountKind ? { accountKind: profile.accountKind } : {}),
+      ...(profile.authProvider ? { authProvider: profile.authProvider } : {}),
+      ...(profile.preferredLanguage ? { preferredLanguage: profile.preferredLanguage } : {}),
+      ...(profile.preferredTimezone ? { preferredTimezone: profile.preferredTimezone } : {}),
+      ...(typeof profile.lowBandwidthMode === 'boolean' ? { lowBandwidthMode: profile.lowBandwidthMode } : {}),
+      ...(Array.isArray(profile.linkedStudentIds) ? { linkedStudentIds: profile.linkedStudentIds.slice(0, 10) } : {}),
+      cachedAt: Date.now(),
+    };
+    window.localStorage.setItem(`${PROFILE_CACHE_PREFIX}${profile.uid}`, JSON.stringify(payload));
+  } catch {
+    // Ignore quota or storage restriction errors
+  }
+}
+
+export function clearCachedUserProfile(uid?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      window.localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(PROFILE_CACHE_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function clearAllClientPerformanceCaches(): { clearedKeys: number } {
+  let clearedKeys = 0;
+  if (typeof window === 'undefined') return { clearedKeys };
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith(PROFILE_CACHE_PREFIX) || k === MS_GOV_CACHE_KEY)
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => {
+      window.localStorage.removeItem(k);
+      clearedKeys += 1;
+    });
+  } catch {
+    // Ignore storage access errors
+  }
+  return { clearedKeys };
+}
+
 export function purgeSessionSensitiveStorage(): void {
   cachedWorkspaceToken = null;
   cachedTokenExpiresAt = null;
@@ -1332,6 +1637,7 @@ export function purgeSessionSensitiveStorage(): void {
   lastWorkspaceError = null;
   lastWorkspaceStepDownNotice = null;
   lastWorkspaceSyncAt = null;
+  clearAllClientPerformanceCaches();
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage.clear();

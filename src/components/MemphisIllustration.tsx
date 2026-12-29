@@ -66,6 +66,8 @@ export type MemphisScene =
   | 'two_factor'
   | 'clean_slate'
   | 'settings'
+  | 'release_updates'
+  | 'ai_tutor'
   | 'legal';
 
 export type ArtContextRole = UserRole | 'PUBLIC';
@@ -193,24 +195,18 @@ const PUBLIC_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
     caption: 'Zero-Trust School Verification',
   },
   legal: {
-    kind: 'editorial',
-    codeTag: 'POLICY · PUB',
-    eyebrow: 'Privacy & Governance',
+    kind: 'raster',
+    src: '/src/assets/images/memphis_trust_center_1795702773065.jpg',
+    alt: 'Institutional privacy, terms, and acceptable use safeguards in Corporate Memphis flat art',
     caption: 'Privacy, Terms & Acceptable Use',
-    metaLine: 'Student Data Safeguards · School Consent · Domain Isolation',
-    iconKey: 'legal',
-    alt: 'EduPulse Privacy, Terms, and Acceptable Use Alegria geometric composition',
-    accent: '#0F766E',
-    secondaryAccent: '#F59E0B',
-    bg: '#F0FDFA',
   },
 };
 
 const STUDENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   welcome: {
     kind: 'raster',
-    src: '/src/assets/images/portal_student_flat_1796323341585.jpg',
-    alt: 'Student organizing notebooks and digital goals in Corporate Memphis flat art',
+    src: '/src/assets/images/student_figure_alegria_1798277783620.jpg',
+    alt: 'Student figure seated beside geometric study flashcards, open book, and tablet in Corporate Memphis flat art',
     caption: 'Student Academic Overview',
   },
   home_hub: {
@@ -351,49 +347,37 @@ const STUDENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
     alt: 'Student configuring language, accessibility display, and offline sync settings in Corporate Memphis flat art',
     caption: 'Student Portal Preferences',
   },
+  ai_tutor: {
+    kind: 'raster',
+    src: '/src/assets/images/socratic_ai_tutor_alegria_1798275321393.jpg',
+    alt: 'Student ascending stepping-stone bookshelves toward glowing insight prism with Socratic AI tutor in Alegria flat art',
+    caption: 'Socratic AI Tutor & Guided Hints',
+  },
   legal: {
-    kind: 'editorial',
-    codeTag: 'STU · PRIVACY',
-    eyebrow: 'Student Safeguards',
+    kind: 'raster',
+    src: '/src/assets/images/landing_security_alegria_1796664732160.jpg',
+    alt: 'Student privacy safeguards and campus acceptable use in Alegria flat art',
     caption: 'Privacy, Terms & Acceptable Use',
-    metaLine: 'Confidential Journals · Campus Compliance · Guardian Rules',
-    iconKey: 'legal',
-    alt: 'Student privacy and acceptable use Alegria geometric scene',
-    accent: '#0F766E',
-    secondaryAccent: '#6366F1',
-    bg: '#ECFDF5',
   },
   drive_network: {
-    kind: 'editorial',
-    codeTag: 'STU · SHARE',
-    eyebrow: 'Shared Resource Network',
+    kind: 'raster',
+    src: '/src/assets/images/hope_drive_network_1796400611361.jpg',
+    alt: 'Students sharing resource packs across campus study circles in Alegria flat art',
     caption: 'Study Circles & Campus Channels',
-    metaLine: 'Key-Verified Packs · Embedded Slide & PDF Reader',
-    iconKey: 'book',
-    alt: 'Student shared resource channels Alegria geometric illustration',
-    accent: '#2563EB',
-    secondaryAccent: '#10B981',
-    bg: '#EFF6FF',
   },
   drive_empty: {
-    kind: 'editorial',
-    codeTag: 'STU · VAULT',
-    eyebrow: 'Resource Library',
+    kind: 'raster',
+    src: '/src/assets/images/hope_drive_empty_1796400608801.jpg',
+    alt: 'Clean digital resource library ready for shared student study files in Alegria flat art',
     caption: 'Ready for Shared Study Files',
-    metaLine: 'Upload Notes · Preview Slides · Sync Google Drive',
-    iconKey: 'book',
-    alt: 'Student empty resource channel Alegria geometric illustration',
-    accent: '#0284C7',
-    secondaryAccent: '#F59E0B',
-    bg: '#F0F9FF',
   },
 };
 
 const TEACHER_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   welcome: {
     kind: 'raster',
-    src: '/src/assets/images/portal_teacher_flat_1796323340043.jpg',
-    alt: 'Educator leading curriculum overview in EduPulse Teacher Studio Corporate Memphis flat art',
+    src: '/src/assets/images/teacher_figure_alegria_1798277786089.jpg',
+    alt: 'Educator figure gesturing beside geometric lesson cards on a flat whiteboard in Corporate Memphis flat art',
     caption: 'Teacher Studio Overview',
   },
   actions: {
@@ -528,9 +512,15 @@ const TEACHER_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
     alt: 'Faculty privacy policy and acceptable use in Alegria flat art',
     caption: 'Privacy, Terms & Educator AUP',
   },
+  ai_tutor: {
+    kind: 'raster',
+    src: '/src/assets/images/socratic_ai_tutor_alegria_1798275321393.jpg',
+    alt: 'Socratic AI study guidance and structured inquiry illustration in Alegria flat art',
+    caption: 'Socratic AI Guidance',
+  },
   drive_network: {
     kind: 'raster',
-    src: '/src/assets/images/memphis_drive_network_1795977821440.jpg',
+    src: '/src/assets/images/hope_drive_hero_1796400609759.jpg',
     alt: 'Faculty shared resource network in Corporate Memphis flat art',
     caption: 'Shared Curriculum Resource Network',
   },
@@ -545,8 +535,8 @@ const TEACHER_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
 const ADMIN_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   welcome: {
     kind: 'raster',
-    src: '/src/assets/images/portal_admin_flat_1796323343410.jpg',
-    alt: 'Administrator leading executive school overview in Corporate Memphis flat art',
+    src: '/src/assets/images/admin_figure_alegria_1798277786543.jpg',
+    alt: 'School administrator executive figure balancing governance folders, campus arch, and chart blocks in Corporate Memphis flat art',
     caption: 'Executive Governance Overview',
   },
   actions: {
@@ -711,6 +701,12 @@ const ADMIN_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
     alt: 'Administrator legal and privacy compliance framework in Alegria flat art',
     caption: 'Privacy, Terms & Acceptable Use',
   },
+  ai_tutor: {
+    kind: 'raster',
+    src: '/src/assets/images/socratic_ai_tutor_alegria_1798275321393.jpg',
+    alt: 'Socratic AI guidance and academic integrity coaching in Alegria flat art',
+    caption: 'Socratic AI Tutor Overview',
+  },
   drive_network: {
     kind: 'raster',
     src: '/src/assets/images/hope_drive_network_1796400611361.jpg',
@@ -725,11 +721,33 @@ const ADMIN_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   },
 };
 
+const MANAGER_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
+  ...ADMIN_SCENE_MAP,
+  welcome: {
+    kind: 'raster',
+    src: '/src/assets/images/manager_figure_alegria_1798277786294.jpg',
+    alt: 'Systems manager figure arranging network campus nodes, toggles, and audit checklists in Corporate Memphis flat art',
+    caption: 'Manager Operations Console',
+  },
+  notes: {
+    kind: 'raster',
+    src: '/src/assets/images/notes_manager_alegria_1798275321967.jpg',
+    alt: 'Platform manager drafting operational notes, pinned task cards, and encrypted command memos in Alegria flat art',
+    caption: 'Manager Command Notes Studio',
+  },
+  release_updates: {
+    kind: 'raster',
+    src: '/src/assets/images/manager_releases_alegria_1798275321033.jpg',
+    alt: 'Platform managers launching paper-plane release updates across connected school campuses in Alegria flat art',
+    caption: 'Release Updates Rollout Console',
+  },
+};
+
 const PARENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   welcome: {
     kind: 'raster',
-    src: '/src/assets/images/parent_welcome_alegria_1796725201195.jpg',
-    alt: 'Verified guardian and student reviewing family progress on EduPulse in Alegria flat art',
+    src: '/src/assets/images/parent_figure_alegria_1798277786554.jpg',
+    alt: 'Supportive parent figure holding a family calendar card and checking a child progress tablet in Corporate Memphis flat art',
     caption: 'Parent Family Welcome',
   },
   home_hub: {
@@ -746,14 +764,14 @@ const PARENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   },
   gradebook_studio: {
     kind: 'raster',
-    src: '/src/assets/images/parent_grades_attendance_alegria_1796725201860.jpg',
-    alt: 'Parent viewing read-only child gradebook and verified transcripts in Alegria flat art',
+    src: '/src/assets/images/parent_gradebook_alegria_1798275318634.jpg',
+    alt: 'Parent and student reviewing academic transcript cards and subject bar chart on a tablet in Alegria flat art',
     caption: 'Child Gradebook (Read-Only)',
   },
   assessment: {
     kind: 'raster',
-    src: '/src/assets/images/parent_grades_attendance_alegria_1796725201860.jpg',
-    alt: 'Parent inspecting child quiz scores and assessment feedback in Alegria flat art',
+    src: '/src/assets/images/alegria_teacher_assessments_1796477273333.jpg',
+    alt: 'Parent inspecting child quiz scores and rubric assessment feedback in Alegria flat art',
     caption: 'Child Assessments & Grades',
   },
   teaching: {
@@ -761,6 +779,12 @@ const PARENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
     src: '/src/assets/images/parent_ai_inspire_alegria_1796725202537.jpg',
     alt: 'Parent private AI coach and daily inspirational family guidance in Alegria flat art',
     caption: 'Private AI & Inspirational Coach',
+  },
+  ai_tutor: {
+    kind: 'raster',
+    src: '/src/assets/images/socratic_ai_tutor_alegria_1798275321393.jpg',
+    alt: 'Guided Socratic family coaching and step-by-step learning milestones in Alegria flat art',
+    caption: 'Guided Family Coaching Prompts',
   },
   calendar: {
     kind: 'raster',
@@ -776,14 +800,14 @@ const PARENT_SCENE_MAP: Partial<Record<MemphisScene, ResolvedArtwork>> = {
   },
   class_chat: {
     kind: 'raster',
-    src: '/src/assets/images/parent_workspace_chat_alegria_1796725202430.jpg',
-    alt: 'Parent collaborating across connected Google Workspace apps and staff channels in Alegria flat art',
-    caption: 'Connected Workspace & Staff Chat',
+    src: '/src/assets/images/parent_workspace_alegria_1798275320395.jpg',
+    alt: 'Parent connecting Google Calendar, Gmail, Drive, and Meet tiles around a home laptop in Alegria flat art',
+    caption: 'Connected Google Workspace Hub',
   },
   trust: {
     kind: 'raster',
-    src: '/src/assets/images/parent_features_alegria_1796725200927.jpg',
-    alt: 'Parent security safeguards and child-scoped privacy overview in Alegria flat art',
+    src: '/src/assets/images/parent_trust_privacy_alegria_1798275318116.jpg',
+    alt: 'Guardian holding family privacy shield while receiving a verified key from an educator in Alegria flat art',
     caption: 'Privacy & Trust Safeguards',
   },
   profile: {
@@ -847,6 +871,8 @@ function resolveSceneForRole(scene: MemphisScene, role: ArtContextRole): Resolve
       ? TEACHER_SCENE_MAP
       : role === 'PARENT'
       ? PARENT_SCENE_MAP
+      : role === 'MANAGER'
+      ? MANAGER_SCENE_MAP
       : ADMIN_SCENE_MAP;
 
   if (roleMap[scene]) {
@@ -925,9 +951,8 @@ function renderEditorialIcon(iconKey: EditorialIconKey | undefined, color: strin
 }
 
 /**
- * Pure Alegria Geometric Flat-Art Composition Panel for secondary slots, Legal/Settings, and Profile headers.
- * Uses crisp layered geometric arches, botanical curves, and architectural forms (zero stick-figure humans)
- * paired with balanced editorial typography.
+ * Clean, silhouette-free editorial fallback surface rendered only when an image asset cannot load.
+ * Contains zero cartoon SVG figures and zero boxed monospace code-tag pills.
  */
 const AlegriaGeometricBanner: React.FC<{
   codeTag?: string;
@@ -943,13 +968,11 @@ const AlegriaGeometricBanner: React.FC<{
   schoolLabel?: string;
   className?: string;
 }> = ({
-  codeTag = 'EDU · 01',
   eyebrow = 'Academic Workspace',
   caption,
   metaLine = 'Verified Domain · Live Sync',
   iconKey = 'sparkles',
   accent = '#2563EB',
-  secondaryAccent = '#F59E0B',
   bg = '#EFF6FF',
   alt,
   crestCode,
@@ -957,113 +980,35 @@ const AlegriaGeometricBanner: React.FC<{
   className = '',
 }) => (
   <div
-    className={`relative flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200/90 bg-white p-4 text-left dark:border-slate-700/80 dark:bg-slate-950 ${className}`}
+    className={`relative flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 text-left dark:border-slate-800 dark:bg-slate-950 ${className}`}
     style={{
-      backgroundImage: `linear-gradient(135deg, ${bg} 0%, #FFFFFF 72%)`,
+      backgroundImage: `radial-gradient(circle at 88% 20%, ${bg} 0%, transparent 62%)`,
     }}
     role="img"
     aria-label={alt}
   >
-    {/* Corporate Memphis + Alegria Flat-Art Layer (Arches, Foliage & Stylized Human Figures) */}
-    <svg
-      viewBox="0 0 640 360"
-      preserveAspectRatio="xMidYMid slice"
-      className="pointer-events-none absolute inset-0 h-full w-full opacity-95 dark:opacity-45"
-      aria-hidden="true"
-    >
-      {/* Warm organic backdrop sweeping wave */}
-      <path
-        d="M 355 0 C 425 120 520 135 640 90 L 640 360 L 270 360 C 300 245 318 120 355 0 Z"
-        fill={accent}
-        opacity="0.12"
-      />
-      {/* Botanical quarter-arch */}
-      <path
-        d="M 465 360 A 175 175 0 0 1 640 185 L 640 360 Z"
-        fill={accent}
-        opacity="0.2"
-      />
-      {/* Warm marigold sun disc */}
-      <circle cx="542" cy="90" r="44" fill={secondaryAccent} opacity="0.88" />
-      {/* Stylized Corporate Memphis Persona 1 (Standing with Tablet) */}
-      <g>
-        {/* Legs */}
-        <path d="M 442 254 L 434 345 L 452 345 L 458 258 Z" fill="#1E293B" />
-        <path d="M 470 256 L 484 345 L 502 345 L 486 254 Z" fill="#0F172A" />
-        {/* Torso curved Memphis tunic */}
-        <path
-          d="M 426 178 C 426 154 494 154 496 184 L 494 260 L 432 260 Z"
-          fill={accent}
-        />
-        {/* Reaching arm holding document card */}
-        <path
-          d="M 426 182 C 392 195 384 218 408 232 L 424 222 C 412 214 416 202 434 196 Z"
-          fill="#92400E"
-        />
-        <rect x="382" y="196" width="38" height="46" rx="8" fill="#FFFFFF" stroke={accent} strokeWidth="3" />
-        <rect x="390" y="207" width="22" height="5" rx="2.5" fill={secondaryAccent} />
-        <rect x="390" y="218" width="16" height="5" rx="2.5" fill={accent} opacity="0.65" />
-        {/* Head & Hair */}
-        <circle cx="462" cy="134" r="18" fill="#92400E" />
-        <path d="M 444 132 C 444 112 480 110 482 132 C 474 124 452 124 444 132 Z" fill="#0F172A" />
-      </g>
-      {/* Stylized Corporate Memphis Persona 2 (Collaborating Figure on Right) */}
-      <g>
-        <path d="M 548 264 L 542 346 L 558 346 L 564 266 Z" fill="#334155" />
-        <path d="M 574 266 L 586 346 L 602 346 L 590 264 Z" fill="#1E293B" />
-        <path
-          d="M 538 192 C 538 168 598 168 600 198 L 596 268 L 542 268 Z"
-          fill={secondaryAccent}
-        />
-        <circle cx="569" cy="150" r="16" fill="#D97706" />
-        <circle cx="577" cy="140" r="9" fill="#0F172A" />
-      </g>
-      {/* Crisp botanical leaves / geometric balance shapes */}
-      <path
-        d="M 360 335 C 348 282 378 242 405 234 C 410 274 390 318 360 335 Z"
-        fill="#10B981"
-        opacity="0.82"
-      />
-      <circle cx="395" cy="108" r="14" fill="none" stroke={accent} strokeWidth="4" opacity="0.45" />
-    </svg>
-
-    <div
-      className="pointer-events-none absolute inset-x-0 top-0 h-1"
-      style={{ backgroundColor: accent }}
-    />
-
-    <div className="relative z-10 flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-white/95 shadow-2xs dark:border-slate-700 dark:bg-slate-900">
-          {renderEditorialIcon(iconKey, accent)}
-        </div>
-        <span className="truncate font-mono text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-          {eyebrow}
-        </span>
+    <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-white dark:border-slate-700 dark:bg-slate-900">
+        {renderEditorialIcon(iconKey, accent)}
       </div>
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="min-w-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        <span className="truncate">{eyebrow}</span>
         {crestCode && (
-          <span
-            className="rounded px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-white"
-            style={{ backgroundColor: accent }}
-          >
-            {crestCode}
-          </span>
+          <>
+            <span aria-hidden="true"> · </span>
+            <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+              {crestCode}
+            </span>
+          </>
         )}
-        <span
-          className="rounded-md bg-white/90 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums shadow-2xs dark:bg-slate-900/90"
-          style={{ color: accent }}
-        >
-          {codeTag}
-        </span>
       </div>
     </div>
 
-    <div className="relative z-10 mt-auto max-w-[78%] pt-6">
-      <div className="truncate font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
+    <div className="relative z-10 mt-auto pt-5">
+      <div className="text-balance font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
         {caption}
       </div>
-      <div className="mt-1 truncate text-[11px] font-medium text-slate-600 dark:text-slate-300">
+      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
         {schoolLabel ? `${schoolLabel} · ${metaLine}` : metaLine}
       </div>
     </div>
@@ -1192,7 +1137,7 @@ export const CampusEditorialArtwork: React.FC<{
           referrerPolicy="no-referrer"
           loading="eager"
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover object-top"
         />
       ) : (
         <div
@@ -1241,55 +1186,47 @@ export const FlatCampusArtScene: React.FC<{
   className?: string;
   ariaLabel?: string;
 }> = ({ pose = 'welcome', domainBrand, className = '', ariaLabel }) => {
+  const [imgFailed, setImgFailed] = useState(false);
   const contextRole = usePortalArtRole();
   const pal = resolveCharacterPalette(domainBrand);
   const isCustom = Boolean(domainBrand?.isCustomDomain);
   const crestCode = deriveCrestMonogram(domainBrand);
 
-  const useAdminGradersRaster =
-    (contextRole === 'ADMINISTRATOR' || contextRole === 'MANAGER') && pose === 'graders';
-
   const poseMeta: Record<
     string,
-    { codeTag: string; eyebrow: string; caption: string; metaLine: string; iconKey: EditorialIconKey }
+    { eyebrow: string; caption: string; metaLine: string; iconKey: EditorialIconKey }
   > = {
     login: {
-      codeTag: 'AUTH · SSO',
       eyebrow: 'Verified Campus Access',
       caption: 'School Domain Sign-In',
       metaLine: 'Google Workspace · Microsoft Entra ID',
       iconKey: 'shield',
     },
     campus_gate: {
-      codeTag: 'LINK · ORG',
       eyebrow: 'Campus Domain Gate',
       caption: 'Inter-School Verification',
       metaLine: 'Email Discovery · Private Join Code',
       iconKey: 'building',
     },
     graders: {
-      codeTag: 'GPA · AUDIT',
       eyebrow: 'Academic Transcripts',
       caption: 'Gradebooks & Promotions',
       metaLine: 'Weighted Rubrics · Sheets Export · Signatures',
       iconKey: 'graduation',
     },
     notes: {
-      codeTag: 'NOTE · VAULT',
       eyebrow: 'Owner-Only Encrypted Pad',
       caption: 'Private Notes & Reminders',
       metaLine: 'Docs Export · Tasks Sync · Calendar Alarms',
       iconKey: 'notes',
     },
     ai_tutor: {
-      codeTag: 'AI · TUTOR',
       eyebrow: 'Academic Integrity Copilot',
       caption: 'Socratic Guided Thinking',
       metaLine: 'Step-by-Step Hints · Subject Grounded',
       iconKey: 'sparkles',
     },
     welcome: {
-      codeTag: 'PORTAL · 2026',
       eyebrow: 'Role Verified',
       caption: 'EduPulse Active Session',
       metaLine: 'Real-Time Sync · Workspace Ready',
@@ -1298,7 +1235,6 @@ export const FlatCampusArtScene: React.FC<{
   };
 
   const info = poseMeta[pose] || {
-    codeTag: 'STUDIO · DOC',
     eyebrow: 'Integrated Previewer',
     caption: 'EduPulse Document Studio',
     metaLine: 'Slides · Docs · Sheets · PDFs',
@@ -1317,40 +1253,40 @@ export const FlatCampusArtScene: React.FC<{
     );
   }
 
+  let rasterSrc: string | undefined;
+  let rasterAlt = ariaLabel || `${info.caption} Corporate Memphis flat art`;
+
   if (pose === 'notes') {
     const notesScene = resolveSceneForRole('notes', contextRole);
-    return (
-      <div
-        className={`relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-50 shadow-xs dark:border-slate-700/80 dark:bg-slate-900 ${className}`}
-        role="img"
-        aria-label={ariaLabel || notesScene.alt}
-      >
-        {notesScene.src ? (
-          <img
-            src={notesScene.src}
-            alt={ariaLabel || notesScene.alt}
-            referrerPolicy="no-referrer"
-            loading="eager"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <AlegriaGeometricBanner
-            codeTag={info.codeTag}
-            eyebrow={info.eyebrow}
-            caption={info.caption}
-            metaLine={info.metaLine}
-            iconKey={info.iconKey}
-            accent={pal.primary}
-            secondaryAccent={pal.warm}
-            bg={pal.soft}
-            crestCode={isCustom ? crestCode : undefined}
-            schoolLabel={isCustom ? domainBrand?.schoolName : undefined}
-            alt={ariaLabel || info.caption}
-            className="h-full w-full rounded-none border-0"
-          />
-        )}
-      </div>
-    );
+    rasterSrc = notesScene.src;
+    rasterAlt = ariaLabel || notesScene.alt;
+  } else if (pose === 'ai_tutor') {
+    rasterSrc = '/src/assets/images/socratic_ai_tutor_alegria_1798275321393.jpg';
+    rasterAlt =
+      ariaLabel ||
+      'Student ascending stepping-stone bookshelves toward a glowing insight prism with Socratic AI tutor in Alegria flat art';
+  } else if (pose === 'graders') {
+    if (contextRole === 'STUDENT') {
+      rasterSrc = '/src/assets/images/memphis_student_transcripts_1797323805357.jpg';
+    } else if (contextRole === 'PARENT') {
+      rasterSrc = '/src/assets/images/parent_gradebook_alegria_1798275318634.jpg';
+    } else {
+      rasterSrc = '/src/assets/images/alegria_gradebooks_studio_1796479752794.jpg';
+    }
+  } else if (pose === 'campus_gate') {
+    rasterSrc = '/src/assets/images/welcome_community_alegria_1796921314020.jpg';
+    rasterAlt =
+      ariaLabel || 'Educators and learners connecting verified school campuses in Alegria flat art';
+  } else if (pose === 'login') {
+    rasterSrc = '/src/assets/images/campus_signin_flat_1796323342939.jpg';
+    rasterAlt =
+      ariaLabel || 'School domain sign-in workspace illustration in Corporate Memphis flat art';
+  } else if (pose === 'drive_network') {
+    rasterSrc = '/src/assets/images/hope_drive_network_1796400611361.jpg';
+  } else if (pose === 'global_map') {
+    rasterSrc = '/src/assets/images/global_network_flat_1796323343881.jpg';
+  } else {
+    rasterSrc = '/src/assets/images/hope_drive_studio_1796400612323.jpg';
   }
 
   return (
@@ -1362,17 +1298,17 @@ export const FlatCampusArtScene: React.FC<{
         `${info.caption}${isCustom && domainBrand?.schoolName ? ` for ${domainBrand.schoolName}` : ''}`
       }
     >
-      {useAdminGradersRaster ? (
+      {rasterSrc && !imgFailed ? (
         <img
-          src="/src/assets/images/alegria_gradebooks_studio_1796479752794.jpg"
-          alt={ariaLabel || `${info.caption} Alegria Corporate Memphis flat art`}
+          src={rasterSrc}
+          alt={rasterAlt}
           referrerPolicy="no-referrer"
           loading="eager"
+          onError={() => setImgFailed(true)}
           className="h-full w-full object-cover"
         />
       ) : (
         <AlegriaGeometricBanner
-          codeTag={info.codeTag}
           eyebrow={info.eyebrow}
           caption={info.caption}
           metaLine={info.metaLine}
@@ -1382,7 +1318,7 @@ export const FlatCampusArtScene: React.FC<{
           bg={pal.soft}
           crestCode={isCustom ? crestCode : undefined}
           schoolLabel={isCustom ? domainBrand?.schoolName : undefined}
-          alt={ariaLabel || info.caption}
+          alt={rasterAlt}
           className="h-full w-full rounded-none border-0"
         />
       )}
@@ -1633,7 +1569,7 @@ export const IllustratedEmptyState: React.FC<{
       <MemphisIllustration
         scene={scene}
         className="h-40 w-60 shadow-xs"
-        imgClassName="h-full w-full object-cover"
+        imgClassName="h-full w-full object-cover object-top"
       />
     )}
     <h4 className="mt-4 font-display text-sm font-bold text-slate-900 dark:text-white">{title}</h4>
@@ -1673,6 +1609,89 @@ export const SkeletonCardGrid: React.FC<{ count?: number; columnsClass?: string 
     ))}
   </div>
 );
+
+export interface PortalFigureMeta {
+  src: string;
+  alt: string;
+  label: string;
+  tagline: string;
+  surfaceBg: string;
+  accentText: string;
+}
+
+export const PORTAL_MEMPHIS_FIGURES: Record<UserRole, PortalFigureMeta> = {
+  STUDENT: {
+    src: '/src/assets/images/student_figure_alegria_1798277783620.jpg',
+    alt: 'Student figure seated beside geometric study flashcards, open book, and tablet in Corporate Memphis flat art',
+    label: 'Student Studio',
+    tagline: 'Focus · Notes · Growth',
+    surfaceBg: 'bg-indigo-50/80 dark:bg-indigo-950/35',
+    accentText: 'text-indigo-700 dark:text-indigo-300',
+  },
+  TEACHER: {
+    src: '/src/assets/images/teacher_figure_alegria_1798277786089.jpg',
+    alt: 'Educator figure gesturing beside geometric lesson cards on a flat whiteboard in Corporate Memphis flat art',
+    label: 'Educator Studio',
+    tagline: 'Lessons · Clarity · Care',
+    surfaceBg: 'bg-teal-50/80 dark:bg-teal-950/35',
+    accentText: 'text-teal-700 dark:text-teal-300',
+  },
+  PARENT: {
+    src: '/src/assets/images/parent_figure_alegria_1798277786554.jpg',
+    alt: 'Supportive parent figure holding a family calendar card and checking a child progress tablet in Corporate Memphis flat art',
+    label: 'Family Hub',
+    tagline: 'Support · Milestones · Home',
+    surfaceBg: 'bg-amber-50/80 dark:bg-amber-950/35',
+    accentText: 'text-amber-700 dark:text-amber-300',
+  },
+  ADMINISTRATOR: {
+    src: '/src/assets/images/admin_figure_alegria_1798277786543.jpg',
+    alt: 'School administrator executive figure balancing governance folders, campus arch, and chart blocks in Corporate Memphis flat art',
+    label: 'Campus Admin',
+    tagline: 'Stewardship · Policy · Trust',
+    surfaceBg: 'bg-slate-100/90 dark:bg-slate-800/60',
+    accentText: 'text-slate-700 dark:text-slate-200',
+  },
+  MANAGER: {
+    src: '/src/assets/images/manager_figure_alegria_1798277786294.jpg',
+    alt: 'Systems manager figure arranging network campus nodes, toggles, and audit checklists in Corporate Memphis flat art',
+    label: 'Manager Ops',
+    tagline: 'Network · Releases · Audits',
+    surfaceBg: 'bg-blue-50/80 dark:bg-blue-950/35',
+    accentText: 'text-blue-700 dark:text-blue-300',
+  },
+};
+
+export const PortalMemphisFigure: React.FC<{
+  role: UserRole;
+  className?: string;
+  imgClassName?: string;
+  alt?: string;
+}> = ({ role, className = 'h-24 w-32', imgClassName = '', alt }) => {
+  const [failed, setFailed] = useState(false);
+  const meta = PORTAL_MEMPHIS_FIGURES[role] || PORTAL_MEMPHIS_FIGURES.STUDENT;
+  return (
+    <div
+      className={`relative overflow-hidden rounded-xl border border-slate-200/90 dark:border-slate-800 ${meta.surfaceBg} ${className}`}
+    >
+      {!failed ? (
+        <img
+          src={meta.src}
+          alt={alt || meta.alt}
+          referrerPolicy="no-referrer"
+          loading="eager"
+          onError={() => setFailed(true)}
+          className={`h-full w-full object-cover object-top ${imgClassName}`}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center p-2 text-center">
+          <Sparkles className={`h-4 w-4 ${meta.accentText}`} />
+          <span className={`mt-1 text-[10px] font-semibold ${meta.accentText}`}>{meta.label}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const SkeletonListRows: React.FC<{ count?: number }> = ({ count = 4 }) => (
   <div className="space-y-2.5" aria-busy="true" aria-label="Loading records">

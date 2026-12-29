@@ -31,9 +31,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const SCHOOL_DOMAIN = 'edupulse.edu';
 
 // Load Firebase client config to validate ID tokens & read authoritative user status via Firestore REST
+const DEFAULT_FIRESTORE_DATABASE_ID = 'ai-studio-remixedupluseint-19204516-4afc-47e2-acd9-760fc90d3077';
 let firebaseApiKey = '';
 let firebaseProjectId = '';
-let firestoreDatabaseId = '(default)';
+let firestoreDatabaseId = DEFAULT_FIRESTORE_DATABASE_ID;
 let oAuthClientId = '';
 try {
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
@@ -41,7 +42,7 @@ try {
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     firebaseApiKey = cfg.apiKey || '';
     firebaseProjectId = cfg.projectId || '';
-    firestoreDatabaseId = cfg.firestoreDatabaseId || '(default)';
+    firestoreDatabaseId = cfg.firestoreDatabaseId || DEFAULT_FIRESTORE_DATABASE_ID;
     oAuthClientId = cfg.oAuthClientId || oAuthClientId;
   }
 } catch {
@@ -1379,6 +1380,8 @@ function formatMandateBlock(user: VerifiedUser, customDirectives?: unknown): str
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
   // Normalize accidental trailing slashes on API endpoints (e.g. /api/ai/tutor/ -> /api/ai/tutor)
   app.use((req, _res, next) => {
     if ((req.url.startsWith('/api/') || req.originalUrl.startsWith('/api/')) && req.path.length > 5 && req.path.endsWith('/')) {
@@ -1389,7 +1392,66 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '18mb' }));
+  // Preserve exact raw bytes for payment webhook signature verification while enforcing compact payloads on sensitive non-AI routes
+  app.use(
+    express.json({
+      limit: '18mb',
+      verify: (req, _res, buf) => {
+        const reqPath = (req as Request).originalUrl || req.url || '';
+        if (reqPath.startsWith('/api/webhooks/')) {
+          (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    })
+  );
+
+  // Enforce tighter body size ceiling on non-AI public, auth, billing, webhook, and B2B endpoints
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const p = req.path || '';
+    const isCompactRoute =
+      p.startsWith('/api/payments/') ||
+      p.startsWith('/api/webhooks/') ||
+      p.startsWith('/api/business/') ||
+      p.startsWith('/api/public/') ||
+      p.startsWith('/api/auth/');
+    if (isCompactRoute) {
+      const contentLen = Number(req.headers['content-length'] || 0);
+      const maxBytes = p.startsWith('/api/business/sync-runtime') ? 2 * 1024 * 1024 : 512 * 1024;
+      if (contentLen > maxBytes) {
+        return res.status(413).json({
+          error: 'Request payload exceeds the maximum allowed size for this endpoint.',
+          code: 'PAYLOAD_TOO_LARGE',
+        });
+      }
+    }
+    return next();
+  });
+
+  // Sliding-window IP rate limits on sensitive non-AI endpoints
+  app.use('/api/public', (req: Request, res: Response, next: NextFunction) => {
+    if (!checkIpRateLimit(req, 40)) {
+      return res.status(429).json({ error: 'Too many requests. Please wait a minute and retry.', code: 'RATE_LIMITED' });
+    }
+    return next();
+  });
+  app.use('/api/payments', (req: Request, res: Response, next: NextFunction) => {
+    if (!checkIpRateLimit(req, 45)) {
+      return res.status(429).json({ error: 'Too many payment requests. Please wait a moment and retry.', code: 'RATE_LIMITED' });
+    }
+    return next();
+  });
+  app.use('/api/webhooks', (req: Request, res: Response, next: NextFunction) => {
+    if (!checkIpRateLimit(req, 120)) {
+      return res.status(429).json({ error: 'Webhook rate limit reached.', code: 'RATE_LIMITED' });
+    }
+    return next();
+  });
+  app.use('/api/business', (req: Request, res: Response, next: NextFunction) => {
+    if (!checkIpRateLimit(req, 90)) {
+      return res.status(429).json({ error: 'Too many business API requests. Please wait a moment.', code: 'RATE_LIMITED' });
+    }
+    return next();
+  });
 
   // Convert body-parser errors (e.g. oversized payload or malformed JSON) into JSON instead of Express HTML error pages
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
@@ -1415,13 +1477,20 @@ async function startServer() {
   // Baseline security headers (iframe-compatible for AI Studio preview) & favicon revalidation
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'geolocation=(self)');
+    res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=(), usb=()');
+    const isHttps =
+      req.headers['x-forwarded-proto'] === 'https' || req.secure || process.env.NODE_ENV === 'production';
+    if (isHttps) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     if (req.path.startsWith('/favicon') || req.path.startsWith('/manifest')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     }
     if (req.path.startsWith('/api') || req.originalUrl.startsWith('/api')) {
       res.setHeader('X-EduPulse-Json', '1');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
     }
@@ -1491,10 +1560,54 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.json({
       ok: true,
+      version: '2.1.0',
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
       mapsConfigured: Boolean(getMapsApiKey()),
+      firestoreProjectId: firebaseProjectId,
+      firestoreDatabaseId,
       domain: SCHOOL_DOMAIN,
       ts: Date.now(),
+    });
+  });
+
+  // App Version & Live Update Check (no-store so browsers always see latest deployed build signature)
+  const serverBootIso = new Date().toISOString();
+  app.get('/api/app/version', (_req, res) => {
+    res.setHeader('X-EduPulse-Json', '1');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const appVersion = process.env.EDUPULSE_APP_VERSION?.trim() || '2.1.0';
+    const minSupportedVersion = process.env.EDUPULSE_MIN_SUPPORTED_VERSION?.trim() || '2.0.0';
+    const maintenanceMode = process.env.EDUPULSE_MAINTENANCE_MODE === 'true';
+
+    let buildId = process.env.EDUPULSE_BUILD_ID?.trim() || '';
+    let builtAt = serverBootIso;
+    if (!buildId) {
+      try {
+        const distIndex = path.resolve(process.cwd(), 'dist', 'index.html');
+        if (fs.existsSync(distIndex)) {
+          const stat = fs.statSync(distIndex);
+          buildId = `dist-${Math.floor(stat.mtimeMs)}-${stat.size}`;
+          builtAt = new Date(stat.mtimeMs).toISOString();
+        } else {
+          buildId = `${appVersion}-dev`;
+        }
+      } catch {
+        buildId = `${appVersion}-runtime`;
+      }
+    }
+
+    res.json({
+      ok: true,
+      version: appVersion,
+      buildId,
+      builtAt,
+      minSupportedVersion,
+      maintenanceMode,
+      serverTs: Date.now(),
     });
   });
 
@@ -1717,7 +1830,7 @@ async function startServer() {
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             },
           }),
-        { retries: 0, timeoutMs: 28_000, label: 'Gemini AI Diagnostics' }
+        { retries: 0, timeoutMs: 12_000, label: 'Gemini AI Diagnostics' }
       );
       const latencyMs = Date.now() - startedAt;
       const sample = (resp.text || '').trim().slice(0, 40);
@@ -4469,7 +4582,15 @@ async function startServer() {
     return res.send(svg);
   });
 
-  // Runtime B2B Integration Registries (SHA-256 hashed API keys, server-side webhook HMAC secrets, synced catalog)
+  // Runtime B2B Integration Registries (SHA-256 hashed API keys, server-side webhook HMAC secrets, synced catalog, receipts & deliveries)
+  const ALLOWED_API_SCOPES = new Set([
+    'schools:read',
+    'licenses:read',
+    'invoices:read',
+    'analytics:read',
+    'webhooks:write',
+    'erp:sync',
+  ]);
   interface RuntimeApiKeyEntry {
     id: string;
     label: string;
@@ -4479,11 +4600,39 @@ async function startServer() {
     scopes: string[];
     status: 'ACTIVE' | 'REVOKED';
     rateLimitRpm: number;
+    expiresAt?: string;
     lastUsedAt?: string;
+  }
+  interface WebhookDeliveryLogEntry {
+    id: string;
+    eventType: string;
+    targetHost: string;
+    httpStatus: number;
+    success: boolean;
+    latencyMs: number;
+    signingMode: 'ENDPOINT_SECRET' | 'PERSISTENT_SERVER_SECRET' | 'EPHEMERAL_FALLBACK';
+    timestamp: string;
+    snippet: string;
+  }
+  interface SettledPaymentReceipt {
+    receiptId: string;
+    sessionId: string;
+    invoiceId: string;
+    provider: string;
+    mode: 'LIVE_PROCESSOR' | 'DIRECT_CHANNEL_CHECKOUT' | 'SANDBOX_CHECKOUT';
+    amountPaid: number;
+    currency: string;
+    paymentReference: string;
+    verificationHash: string;
+    settledAt: string;
+    settledByUid?: string;
   }
   const businessApiKeyRegistry = new Map<string, RuntimeApiKeyEntry>();
   const businessWebhookSecretVault = new Map<string, string>();
   const apiKeyRateBucket = new Map<string, { count: number; resetAt: number }>();
+  const settledPaymentReceipts = new Map<string, SettledPaymentReceipt>();
+  const processedWebhookEvents = new Map<string, number>();
+  const webhookDeliveryHistory: WebhookDeliveryLogEntry[] = [];
   const businessRuntimeCatalog: {
     licenses: Array<Record<string, unknown>>;
     invoices: Array<Record<string, unknown>>;
@@ -4493,9 +4642,70 @@ async function startServer() {
     invoices: [],
     updatedAt: 0,
   };
-  const GATEWAY_HMAC_SECRET =
-    (process.env.WEBHOOK_SIGNING_SECRET || process.env.STRIPE_WEBHOOK_SECRET || '').trim() ||
-    crypto.randomBytes(32).toString('hex');
+  const persistentWebhookSecret = (
+    process.env.WEBHOOK_SIGNING_SECRET ||
+    process.env.STRIPE_WEBHOOK_SECRET ||
+    ''
+  ).trim();
+  const WEBHOOK_SECRET_PERSISTENT = Boolean(persistentWebhookSecret);
+  const GATEWAY_HMAC_SECRET = persistentWebhookSecret || crypto.randomBytes(32).toString('hex');
+
+  const resolveSafeCheckoutOrigin = (req: Request): string => {
+    const appUrlEnv = (process.env.APP_URL || '').trim();
+    const extraHosts = (process.env.ALLOWED_CHECKOUT_HOSTS || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const hostnameOnly = rawHost.replace(/:\d+$/, '');
+    const isAllowedHost =
+      hostnameOnly &&
+      (extraHosts.includes(hostnameOnly) ||
+        hostnameOnly === 'edupulse.edu' ||
+        hostnameOnly.endsWith('.edupulse.edu') ||
+        hostnameOnly.endsWith('.run.app') ||
+        hostnameOnly.endsWith('.firebaseapp.com') ||
+        hostnameOnly.endsWith('.web.app') ||
+        (process.env.NODE_ENV !== 'production' &&
+          (hostnameOnly === 'localhost' || hostnameOnly === '127.0.0.1')));
+
+    if (isAllowedHost) {
+      const isLocal = hostnameOnly === 'localhost' || hostnameOnly === '127.0.0.1';
+      return `${isLocal ? 'http' : 'https'}://${rawHost}`;
+    }
+    if (appUrlEnv) {
+      try {
+        const parsed = new URL(appUrlEnv);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.origin;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return 'http://localhost:3000';
+  };
+
+  const recordSettledReceipt = (input: Omit<SettledPaymentReceipt, 'receiptId' | 'verificationHash'>): SettledPaymentReceipt => {
+    const existing = settledPaymentReceipts.get(input.sessionId);
+    if (existing) return existing;
+    if (settledPaymentReceipts.size > 1500) {
+      const oldestKey = settledPaymentReceipts.keys().next().value;
+      if (oldestKey) settledPaymentReceipts.delete(oldestKey);
+    }
+    const canonical = `${input.sessionId}|${input.invoiceId}|${input.amountPaid}|${input.currency}|${input.settledAt}`;
+    const verificationHash = crypto.createHmac('sha256', GATEWAY_HMAC_SECRET).update(canonical).digest('hex').slice(0, 16).toUpperCase();
+    const receipt: SettledPaymentReceipt = {
+      ...input,
+      receiptId: `RCP-${input.settledAt.slice(0, 10).replace(/-/g, '')}-${verificationHash.slice(0, 8)}`,
+      verificationHash,
+    };
+    settledPaymentReceipts.set(input.sessionId, receipt);
+    return receipt;
+  };
 
   interface PublicPilotRequestEntry {
     id: string;
@@ -8977,15 +9187,23 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
 
   // 22. CORS-Safe Image Download & DataURL Proxy for generated open images
   app.post('/api/ai/open-image-proxy', requireActiveSchoolOrParentAuth, async (req: AuthedRequest, res: Response) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Image URL is required.' });
+    }
+    let parsed: URL;
     try {
-      const rawUrl = String(req.body?.url || '').trim();
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'https:' || parsed.hostname !== 'image.pollinations.ai') {
-        return res.status(400).json({ error: 'Unsupported open image host.' });
-      }
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid image URL.' });
+    }
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'image.pollinations.ai') {
+      return res.status(400).json({ error: 'Unsupported open image host.' });
+    }
+    try {
       const fetchImg = await fetch(parsed.toString(), {
         headers: { Accept: 'image/*', 'User-Agent': 'EduPulse-Studio/1.0' },
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!fetchImg.ok) {
         return res.status(502).json({ error: `Image server returned HTTP ${fetchImg.status}` });
@@ -9004,8 +9222,14 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         mimeType: contentType,
       });
     } catch (err: unknown) {
-      return res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to fetch generated image.',
+      const isTimeout =
+        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout|aborted/i.test(err.message));
+      return res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Open image server timed out. Please retry in a moment.'
+          : err instanceof Error
+          ? err.message
+          : 'Unable to fetch generated image.',
       });
     }
   });
@@ -9098,9 +9322,11 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
     requireSchoolAuth,
     requireRole('MANAGER'),
     (req: AuthedRequest, res: Response) => {
-      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-      const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000';
-      const origin = `${proto}://${host}`;
+      const origin = resolveSafeCheckoutOrigin(req);
+      const stripeConfigured = Boolean((process.env.STRIPE_SECRET_KEY || '').trim());
+      const stripeWebhookConfigured = Boolean((process.env.STRIPE_WEBHOOK_SECRET || '').trim());
+      const flutterwaveConfigured = Boolean((process.env.FLUTTERWAVE_SECRET_KEY || '').trim());
+      const flutterwaveWebhookConfigured = Boolean((process.env.FLUTTERWAVE_WEBHOOK_HASH || '').trim());
       return res.json({
         ok: true,
         checkedAt: new Date().toISOString(),
@@ -9112,16 +9338,40 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         bankTransferEnabled: true,
         pendingPublicPilotLeads: publicPilotRequestsQueue.length,
         aiConfigured: Boolean(process.env.GEMINI_API_KEY),
-        stripeConfigured: Boolean((process.env.STRIPE_SECRET_KEY || '').trim()),
-        flutterwaveConfigured: Boolean((process.env.FLUTTERWAVE_SECRET_KEY || '').trim()),
-        webhookSecretConfigured: Boolean((process.env.WEBHOOK_SIGNING_SECRET || '').trim()),
+        stripeConfigured,
+        stripeWebhookConfigured,
+        flutterwaveConfigured,
+        flutterwaveWebhookConfigured,
+        webhookSecretConfigured: WEBHOOK_SECRET_PERSISTENT,
+        webhookSecretPersistent: WEBHOOK_SECRET_PERSISTENT,
         sandboxCheckoutReady: true,
+        settledReceiptsCount: settledPaymentReceipts.size,
+        recentWebhookDeliveriesCount: webhookDeliveryHistory.length,
         googleWorkspaceOAuthClientId: oAuthClientId,
         microsoftRedirectUri: firebaseProjectId
           ? `https://${firebaseProjectId}.firebaseapp.com/__/auth/handler`
           : '',
         runtimeApiKeysCount: Array.from(businessApiKeyRegistry.values()).filter((k) => k.status === 'ACTIVE').length,
         runtimeCampusesCount: publicCampusDirectory.size,
+        paidServicesStatus: {
+          coreFreeTierActive: true,
+          livePaymentsReady: stripeConfigured || flutterwaveConfigured,
+          webhookVerificationReady: stripeWebhookConfigured || flutterwaveWebhookConfigured || WEBHOOK_SECRET_PERSISTENT,
+          premiumAiMode: Boolean(process.env.GEMINI_API_KEY) ? 'FREE_TIER_WITH_FALLBACK' : 'OFFLINE_READY',
+        },
+      });
+    }
+  );
+
+  app.get(
+    '/api/business/webhooks/deliveries',
+    requireSchoolAuth,
+    requireRole('MANAGER'),
+    (_req: AuthedRequest, res: Response) => {
+      return res.json({
+        ok: true,
+        webhookSecretPersistent: WEBHOOK_SECRET_PERSISTENT,
+        deliveries: webhookDeliveryHistory.slice(0, 60),
       });
     }
   );
@@ -9136,23 +9386,55 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         if (!raw || typeof raw !== 'object') continue;
         const keyHash = String(raw.keyHash || '').trim().toLowerCase();
         if (!/^[a-f0-9]{64}$/.test(keyHash)) continue;
+        const sanitizedScopes = Array.isArray(raw.scopes)
+          ? raw.scopes
+              .map((s: unknown) => String(s).trim().slice(0, 40))
+              .filter((s: string) => ALLOWED_API_SCOPES.has(s))
+              .slice(0, 12)
+          : ['schools:read'];
+        const rawExpiry = typeof raw.expiresAt === 'string' ? raw.expiresAt.trim().slice(0, 40) : '';
+        const expiresAt = rawExpiry && !Number.isNaN(Date.parse(rawExpiry)) ? rawExpiry : undefined;
         businessApiKeyRegistry.set(keyHash, {
           id: String(raw.id || keyHash.slice(0, 12)).slice(0, 128),
           label: String(raw.label || 'Partner Integration').slice(0, 100),
           schoolId: String(raw.schoolId || 'ALL_CAMPUSES').slice(0, 128),
           keyPrefix: String(raw.keyPrefix || 'ep_live_').slice(0, 24),
           keyHash,
-          scopes: Array.isArray(raw.scopes) ? raw.scopes.map((s: unknown) => String(s).slice(0, 40)).slice(0, 12) : ['schools:read'],
+          scopes: sanitizedScopes.length > 0 ? sanitizedScopes : ['schools:read'],
           status: raw.status === 'REVOKED' ? 'REVOKED' : 'ACTIVE',
           rateLimitRpm: Math.min(5000, Math.max(5, Number(raw.rateLimitRpm) || 120)),
+          expiresAt,
           lastUsedAt: typeof raw.lastUsedAt === 'string' ? raw.lastUsedAt.slice(0, 40) : undefined,
         });
       }
       if (Array.isArray(req.body?.licenses)) {
-        businessRuntimeCatalog.licenses = req.body.licenses.slice(0, 150);
+        businessRuntimeCatalog.licenses = req.body.licenses
+          .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .slice(0, 150)
+          .map((item: Record<string, unknown>) => ({
+            id: String(item.id || '').slice(0, 128),
+            schoolId: String(item.schoolId || '').slice(0, 128),
+            tier: String(item.tier || 'FREE_CORE').slice(0, 40),
+            status: String(item.status || 'ACTIVE').slice(0, 40),
+            seatLimit: Number(item.seatLimit || 0) || 0,
+            monthlyFee: Number(item.monthlyFee || 0) || 0,
+            currency: String(item.currency || 'RWF').slice(0, 10),
+          }));
       }
       if (Array.isArray(req.body?.invoices)) {
-        businessRuntimeCatalog.invoices = req.body.invoices.slice(0, 400);
+        businessRuntimeCatalog.invoices = req.body.invoices
+          .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .slice(0, 400)
+          .map((item: Record<string, unknown>) => ({
+            id: String(item.id || '').slice(0, 128),
+            schoolId: String(item.schoolId || '').slice(0, 128),
+            title: String(item.title || '').slice(0, 140),
+            status: String(item.status || 'PENDING').slice(0, 32),
+            amountDue: Number(item.amountDue || 0) || 0,
+            amountPaid: Number(item.amountPaid || 0) || 0,
+            currency: String(item.currency || 'RWF').slice(0, 10),
+            dueDate: String(item.dueDate || '').slice(0, 32),
+          }));
       }
       businessRuntimeCatalog.updatedAt = Date.now();
       return res.json({
@@ -9174,14 +9456,18 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
       const rawScopes = Array.isArray(req.body?.scopes) ? req.body.scopes : ['schools:read'];
       const scopes = rawScopes
         .map((s: unknown) => String(s || '').trim().slice(0, 40))
-        .filter((s: string) => /^[a-z]+:[a-z_]+$/.test(s))
+        .filter((s: string) => ALLOWED_API_SCOPES.has(s))
         .slice(0, 12);
       if (!label) {
         return res.status(400).json({ error: 'API key label is required.' });
       }
       if (scopes.length === 0) {
-        return res.status(400).json({ error: 'Select at least one permission scope.' });
+        return res.status(400).json({
+          error: `Select at least one valid permission scope (${Array.from(ALLOWED_API_SCOPES).join(', ')}).`,
+        });
       }
+      const expiresInDays = Math.min(730, Math.max(1, Math.round(Number(req.body?.expiresInDays) || 365)));
+      const expiresAt = new Date(Date.now() + expiresInDays * 86_400_000).toISOString();
       const rateLimitRpm = Math.min(5000, Math.max(5, Math.round(Number(req.body?.rateLimitRpm) || 120)));
       const rawKey = `ep_live_${crypto.randomBytes(24).toString('hex')}`;
       const keyPrefix = rawKey.slice(0, 16);
@@ -9196,6 +9482,7 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         scopes,
         status: 'ACTIVE',
         rateLimitRpm,
+        expiresAt,
       });
 
       return res.json({
@@ -9207,6 +9494,7 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         schoolId,
         scopes,
         rateLimitRpm,
+        expiresAt,
       });
     }
   );
@@ -9240,6 +9528,7 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         rawSecret,
         secretSuffix,
         secretHash,
+        webhookSecretPersistent: WEBHOOK_SECRET_PERSISTENT,
       });
     }
   );
@@ -9272,14 +9561,21 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
       }
 
       const timestampSec = Math.floor(Date.now() / 1000);
+      const eventId = `evt_${crypto.randomBytes(8).toString('hex')}`;
       const envelope = JSON.stringify({
-        id: `evt_${crypto.randomBytes(8).toString('hex')}`,
+        id: eventId,
         type: eventType,
         createdAt: new Date().toISOString(),
         actorEmail: req.verifiedUser?.email || '',
         data: payloadData,
       });
-      const signingKey = businessWebhookSecretVault.get(secretHash) || GATEWAY_HMAC_SECRET;
+      const endpointSecret = businessWebhookSecretVault.get(secretHash);
+      const signingKey = endpointSecret || GATEWAY_HMAC_SECRET;
+      const signingMode: WebhookDeliveryLogEntry['signingMode'] = endpointSecret
+        ? 'ENDPOINT_SECRET'
+        : WEBHOOK_SECRET_PERSISTENT
+        ? 'PERSISTENT_SERVER_SECRET'
+        : 'EPHEMERAL_FALLBACK';
       const digest = crypto
         .createHmac('sha256', signingKey)
         .update(`${timestampSec}.${envelope}`)
@@ -9287,43 +9583,165 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
       const signatureHeader = `t=${timestampSec},v1=${digest}`;
 
       const started = Date.now();
+      const pushDeliveryLog = (httpStatus: number, success: boolean, latencyMs: number, snippet: string) => {
+        webhookDeliveryHistory.unshift({
+          id: eventId,
+          eventType,
+          targetHost: safeUrl.hostname,
+          httpStatus,
+          success,
+          latencyMs,
+          signingMode,
+          timestamp: new Date().toISOString(),
+          snippet: snippet.slice(0, 220),
+        });
+        if (webhookDeliveryHistory.length > 60) webhookDeliveryHistory.length = 60;
+      };
       try {
         const resp = await fetch(safeUrl.toString(), {
           method: 'POST',
           redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
-            'User-Agent': 'EduPulse-Webhook/1.0',
+            'User-Agent': 'EduPulse-Webhook/2.0',
             'X-EduPulse-Event': eventType,
+            'X-EduPulse-Event-Id': eventId,
             'X-EduPulse-Signature': signatureHeader,
           },
           body: envelope,
           signal: AbortSignal.timeout(8000),
         });
         const latencyMs = Date.now() - started;
-        const snippet = (await resp.text().catch(() => '')).slice(0, 360);
+        const snippet = (await resp.text().catch(() => '')).slice(0, 360) || `HTTP ${resp.status} ${resp.statusText}`;
+        pushDeliveryLog(resp.status, resp.ok, latencyMs, snippet);
         return res.json({
           ok: true,
+          eventId,
           httpStatus: resp.status,
           success: resp.ok,
           latencyMs,
+          signingMode,
           signatureHeader,
-          responseSnippet: snippet || `HTTP ${resp.status} ${resp.statusText}`,
+          responseSnippet: snippet,
         });
       } catch (err: unknown) {
         const latencyMs = Date.now() - started;
+        const snippet = err instanceof Error ? err.message.slice(0, 360) : 'Remote webhook endpoint unreachable.';
+        pushDeliveryLog(0, false, latencyMs, snippet);
         return res.json({
           ok: true,
+          eventId,
           httpStatus: 0,
           success: false,
           latencyMs,
+          signingMode,
           signatureHeader,
-          responseSnippet:
-            err instanceof Error ? err.message.slice(0, 360) : 'Remote webhook endpoint unreachable.',
+          responseSnippet: snippet,
         });
       }
     }
   );
+
+  // Inbound Stripe Webhook Receiver (verifies Stripe-Signature HMAC on raw body with 5-min replay window)
+  app.post('/api/webhooks/stripe', (req: Request, res: Response) => {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      return res.status(503).json({ error: 'Stripe webhook secret is not configured in server secrets.' });
+    }
+    const sigHeader = String(req.headers['stripe-signature'] || '');
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+    if (!sigHeader || !rawBody) {
+      return res.status(400).json({ error: 'Missing Stripe signature or raw payload.' });
+    }
+    const kv = Object.fromEntries(
+      sigHeader.split(',').map((part) => {
+        const [k, ...v] = part.trim().split('=');
+        return [k, v.join('=')];
+      })
+    );
+    const ts = Number(kv.t || 0);
+    const v1 = String(kv.v1 || '');
+    if (!ts || !v1 || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+      return res.status(400).json({ error: 'Expired or malformed Stripe signature timestamp.' });
+    }
+    const expected = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(`${ts}.${rawBody.toString('utf8')}`)
+      .digest('hex');
+    const a = Buffer.from(v1, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(403).json({ error: 'Invalid Stripe webhook signature.' });
+    }
+    const event = req.body as { id?: string; type?: string; data?: { object?: Record<string, unknown> } };
+    const eventId = String(event?.id || '');
+    if (eventId && processedWebhookEvents.has(eventId)) {
+      return res.json({ received: true, duplicate: true });
+    }
+    if (eventId) {
+      if (processedWebhookEvents.size > 1500) processedWebhookEvents.clear();
+      processedWebhookEvents.set(eventId, Date.now());
+    }
+    if (event?.type === 'checkout.session.completed' && event.data?.object) {
+      const obj = event.data.object;
+      const sessionId = String(obj.id || '');
+      const metadata = (obj.metadata && typeof obj.metadata === 'object' ? obj.metadata : {}) as Record<string, unknown>;
+      const invoiceId = String(metadata.invoiceId || '');
+      if (sessionId && invoiceId) {
+        recordSettledReceipt({
+          sessionId,
+          invoiceId,
+          provider: 'STRIPE',
+          mode: 'LIVE_PROCESSOR',
+          amountPaid: Math.round(((Number(obj.amount_total) || 0) / 100) * 100) / 100,
+          currency: String(obj.currency || 'USD').toUpperCase(),
+          paymentReference: `STR-${sessionId.slice(-10).toUpperCase()}`,
+          settledAt: new Date().toISOString(),
+        });
+      }
+    }
+    return res.json({ received: true });
+  });
+
+  // Inbound Flutterwave Webhook Receiver (verifies verif-hash header in constant time)
+  app.post('/api/webhooks/flutterwave', (req: Request, res: Response) => {
+    const flwHash = (process.env.FLUTTERWAVE_WEBHOOK_HASH || '').trim();
+    if (!flwHash) {
+      return res.status(503).json({ error: 'Flutterwave webhook hash is not configured in server secrets.' });
+    }
+    const incomingHash = String(req.headers['verif-hash'] || '').trim();
+    const a = Buffer.from(incomingHash, 'utf8');
+    const b = Buffer.from(flwHash, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(403).json({ error: 'Invalid Flutterwave webhook signature.' });
+    }
+    const body = req.body as {
+      event?: string;
+      data?: { id?: number | string; tx_ref?: string; status?: string; amount?: number; currency?: string; meta?: { invoiceId?: string } };
+    };
+    const txRef = String(body?.data?.tx_ref || '');
+    const eventKey = `flw_${body?.data?.id || txRef}`;
+    if (eventKey && processedWebhookEvents.has(eventKey)) {
+      return res.json({ received: true, duplicate: true });
+    }
+    if (eventKey) {
+      if (processedWebhookEvents.size > 1500) processedWebhookEvents.clear();
+      processedWebhookEvents.set(eventKey, Date.now());
+    }
+    if (body?.event === 'charge.completed' && body?.data?.status === 'successful' && txRef) {
+      recordSettledReceipt({
+        sessionId: txRef,
+        invoiceId: String(body.data.meta?.invoiceId || txRef),
+        provider: 'FLUTTERWAVE',
+        mode: 'LIVE_PROCESSOR',
+        amountPaid: Number(body.data.amount) || 0,
+        currency: String(body.data.currency || 'RWF').toUpperCase(),
+        paymentReference: `FLW-${String(body.data.id || txRef).slice(-10).toUpperCase()}`,
+        settledAt: new Date().toISOString(),
+      });
+    }
+    return res.json({ received: true });
+  });
 
   app.post(
     '/api/payments/create-checkout',
@@ -9341,29 +9759,29 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         return res.status(400).json({ error: 'Valid invoice ID and positive payment amount are required.' });
       }
 
-      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-      const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000';
-      const returnOrigin = `${proto}://${host}`;
+      const returnOrigin = resolveSafeCheckoutOrigin(req);
 
       const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
       if (requestedProvider === 'STRIPE' && stripeKey) {
         try {
           const params = new URLSearchParams();
           params.set('mode', 'payment');
-          params.set('success_url', `${returnOrigin}/?payment=success&invoiceId=${encodeURIComponent(invoiceId)}`);
-          params.set('cancel_url', `${returnOrigin}/?payment=cancelled&invoiceId=${encodeURIComponent(invoiceId)}`);
+          params.set('success_url', `${returnOrigin}/?payment=success&provider=STRIPE&invoiceId=${encodeURIComponent(invoiceId)}&session_id={CHECKOUT_SESSION_ID}`);
+          params.set('cancel_url', `${returnOrigin}/?payment=cancelled&provider=STRIPE&invoiceId=${encodeURIComponent(invoiceId)}`);
           params.set('line_items[0][quantity]', '1');
           params.set('line_items[0][price_data][currency]', currency.toLowerCase());
           params.set('line_items[0][price_data][unit_amount]', String(Math.round(amount * 100)));
           params.set('line_items[0][price_data][product_data][name]', `${title} — ${studentName}`);
           params.set('metadata[invoiceId]', invoiceId);
           params.set('metadata[schoolName]', schoolName);
+          params.set('metadata[actorUid]', req.verifiedUser?.uid || '');
 
           const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${stripeKey}`,
               'Content-Type': 'application/x-www-form-urlencoded',
+              'Idempotency-Key': `ep_chk_${crypto.createHash('sha256').update(`${invoiceId}:${amount}:${currency}:${Math.floor(Date.now() / 60000)}`).digest('hex').slice(0, 24)}`,
             },
             body: params.toString(),
             signal: AbortSignal.timeout(10000),
@@ -9399,10 +9817,15 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
               tx_ref: txRef,
               amount,
               currency,
-              redirect_url: `${returnOrigin}/?payment=success&invoiceId=${encodeURIComponent(invoiceId)}`,
+              redirect_url: `${returnOrigin}/?payment=success&provider=FLUTTERWAVE&invoiceId=${encodeURIComponent(invoiceId)}&tx_ref=${encodeURIComponent(txRef)}`,
               customer: {
                 email: req.verifiedUser?.email || 'billing@edupulse.local',
                 name: studentName,
+              },
+              meta: {
+                invoiceId,
+                schoolName,
+                actorUid: req.verifiedUser?.uid || '',
               },
               customizations: {
                 title: schoolName,
@@ -9478,8 +9901,118 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
     requireActiveSchoolOrParentAuth,
     async (req: AuthedRequest, res: Response) => {
       const verificationToken = String(req.body?.verificationToken || '').trim();
+      const sessionIdParam = String(req.body?.sessionId || '').trim().slice(0, 160);
       const invoiceId = String(req.body?.invoiceId || '').trim().slice(0, 128);
       const provider = String(req.body?.provider || 'SANDBOX').trim().toUpperCase();
+      const expectedAmount = req.body?.expectedAmount !== undefined ? Number(req.body.expectedAmount) : undefined;
+      const expectedCurrency = req.body?.expectedCurrency
+        ? String(req.body.expectedCurrency).trim().toUpperCase()
+        : undefined;
+
+      // Live Stripe Checkout session verification when server secret is configured
+      const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+      if (provider === 'STRIPE' && sessionIdParam.startsWith('cs_') && stripeKey) {
+        const cached = settledPaymentReceipts.get(sessionIdParam);
+        if (cached) {
+          return res.json({ ok: true, verified: true, alreadySettled: true, ...cached });
+        }
+        try {
+          const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionIdParam)}`, {
+            headers: { Authorization: `Bearer ${stripeKey}` },
+            signal: AbortSignal.timeout(10000),
+          });
+          const data = (await resp.json()) as {
+            id?: string;
+            payment_status?: string;
+            amount_total?: number;
+            currency?: string;
+            metadata?: { invoiceId?: string };
+          };
+          if (!resp.ok || !data.id) {
+            return res.status(400).json({ error: 'Unable to verify Stripe checkout session.' });
+          }
+          if (data.payment_status !== 'paid') {
+            return res.status(402).json({ error: `Stripe session is not yet paid (${data.payment_status || 'unknown'}).` });
+          }
+          const tokInvoiceId = String(data.metadata?.invoiceId || invoiceId);
+          if (invoiceId && tokInvoiceId && tokInvoiceId !== invoiceId) {
+            return res.status(403).json({ error: 'Stripe session does not match this invoice.' });
+          }
+          const amountPaid = Math.round(((Number(data.amount_total) || 0) / 100) * 100) / 100;
+          const currency = String(data.currency || 'USD').toUpperCase();
+          if (expectedAmount && Math.abs(amountPaid - expectedAmount) > 0.01) {
+            return res.status(400).json({ error: 'Verified Stripe amount does not match expected invoice balance.' });
+          }
+          if (expectedCurrency && currency !== expectedCurrency) {
+            return res.status(400).json({ error: 'Verified Stripe currency does not match invoice currency.' });
+          }
+          const receipt = recordSettledReceipt({
+            sessionId: data.id,
+            invoiceId: tokInvoiceId || invoiceId,
+            provider: 'STRIPE',
+            mode: 'LIVE_PROCESSOR',
+            amountPaid,
+            currency,
+            paymentReference: `STR-${data.id.slice(-10).toUpperCase()}`,
+            settledAt: new Date().toISOString(),
+            settledByUid: req.verifiedUser?.uid,
+          });
+          return res.json({ ok: true, verified: true, ...receipt });
+        } catch {
+          return res.status(502).json({ error: 'Stripe verification service timed out. Please retry shortly.' });
+        }
+      }
+
+      // Live Flutterwave transaction verification when server secret is configured
+      const flwKey = (process.env.FLUTTERWAVE_SECRET_KEY || '').trim();
+      if (provider === 'FLUTTERWAVE' && sessionIdParam && flwKey && !verificationToken) {
+        const cached = settledPaymentReceipts.get(sessionIdParam);
+        if (cached) {
+          return res.json({ ok: true, verified: true, alreadySettled: true, ...cached });
+        }
+        try {
+          const resp = await fetch(
+            `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(sessionIdParam)}`,
+            {
+              headers: { Authorization: `Bearer ${flwKey}` },
+              signal: AbortSignal.timeout(10000),
+            }
+          );
+          const payload = (await resp.json()) as {
+            status?: string;
+            data?: { id?: number | string; tx_ref?: string; status?: string; amount?: number; currency?: string; meta?: { invoiceId?: string } };
+          };
+          if (!resp.ok || payload.data?.status !== 'successful') {
+            return res.status(402).json({ error: 'Flutterwave payment has not been confirmed as successful yet.' });
+          }
+          const tokInvoiceId = String(payload.data.meta?.invoiceId || invoiceId);
+          if (invoiceId && tokInvoiceId && tokInvoiceId !== invoiceId) {
+            return res.status(403).json({ error: 'Flutterwave transaction does not match this invoice.' });
+          }
+          const amountPaid = Number(payload.data.amount) || 0;
+          const currency = String(payload.data.currency || 'RWF').toUpperCase();
+          if (expectedAmount && Math.abs(amountPaid - expectedAmount) > 0.01) {
+            return res.status(400).json({ error: 'Verified Flutterwave amount does not match invoice balance.' });
+          }
+          if (expectedCurrency && currency !== expectedCurrency) {
+            return res.status(400).json({ error: 'Verified Flutterwave currency does not match invoice currency.' });
+          }
+          const receipt = recordSettledReceipt({
+            sessionId: payload.data.tx_ref || sessionIdParam,
+            invoiceId: tokInvoiceId || invoiceId,
+            provider: 'FLUTTERWAVE',
+            mode: 'LIVE_PROCESSOR',
+            amountPaid,
+            currency,
+            paymentReference: `FLW-${String(payload.data.id || sessionIdParam).slice(-10).toUpperCase()}`,
+            settledAt: new Date().toISOString(),
+            settledByUid: req.verifiedUser?.uid,
+          });
+          return res.json({ ok: true, verified: true, ...receipt });
+        } catch {
+          return res.status(502).json({ error: 'Flutterwave verification service timed out. Please retry shortly.' });
+        }
+      }
 
       if (verificationToken) {
         const parts = verificationToken.split('|');
@@ -9502,20 +10035,55 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
         if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
           return res.status(403).json({ error: 'Invalid payment verification signature.' });
         }
+        const amountPaid = Number(tokAmount);
+        if (expectedAmount && Math.abs(amountPaid - expectedAmount) > 0.01) {
+          return res.status(400).json({ error: 'Checkout token amount does not match invoice balance.' });
+        }
+        if (expectedCurrency && tokCurrency.toUpperCase() !== expectedCurrency) {
+          return res.status(400).json({ error: 'Checkout token currency does not match invoice currency.' });
+        }
 
-        return res.json({
-          ok: true,
-          verified: true,
-          provider,
+        const cached = settledPaymentReceipts.get(sessionId);
+        if (cached) {
+          return res.json({ ok: true, verified: true, alreadySettled: true, ...cached });
+        }
+
+        const receipt = recordSettledReceipt({
           sessionId,
-          amountPaid: Number(tokAmount),
+          invoiceId: tokInvoiceId,
+          provider,
+          mode:
+            provider === 'MOBILE_MONEY' || provider === 'CASH_RECEIPT' || provider === 'BANK_TRANSFER'
+              ? 'DIRECT_CHANNEL_CHECKOUT'
+              : 'SANDBOX_CHECKOUT',
+          amountPaid,
           currency: tokCurrency,
           paymentReference: `GW-${provider}-${sessionId.slice(-8).toUpperCase()}`,
           settledAt: new Date().toISOString(),
+          settledByUid: req.verifiedUser?.uid,
         });
+
+        return res.json({ ok: true, verified: true, ...receipt });
       }
 
       return res.status(400).json({ error: 'Verification token or live checkout session required.' });
+    }
+  );
+
+  app.get(
+    '/api/payments/receipt/:sessionId',
+    requireActiveSchoolOrParentAuth,
+    (req: AuthedRequest, res: Response) => {
+      const sessionId = String(req.params.sessionId || '').trim().slice(0, 160);
+      const receipt = settledPaymentReceipts.get(sessionId);
+      if (!receipt) {
+        return res.status(404).json({ error: 'Official receipt not found in current server session.' });
+      }
+      const isPrivileged = req.verifiedUser?.role === 'MANAGER' || req.verifiedUser?.role === 'ADMINISTRATOR';
+      if (!isPrivileged && receipt.settledByUid && receipt.settledByUid !== req.verifiedUser?.uid) {
+        return res.status(403).json({ error: 'You do not have permission to view this receipt.' });
+      }
+      return res.json({ ok: true, receipt });
     }
   );
 
@@ -9685,7 +10253,11 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
       if (!matched || matched.status !== 'ACTIVE') {
         return res.status(403).json({ error: 'Invalid or revoked EduPulse API key.' });
       }
-      if (!matched.scopes.includes(requiredScope) && !matched.scopes.includes('*')) {
+      if (matched.expiresAt && Date.parse(matched.expiresAt) <= Date.now()) {
+        matched.status = 'REVOKED';
+        return res.status(403).json({ error: 'This EduPulse API key has expired. Rotate to a new key.' });
+      }
+      if (!matched.scopes.includes(requiredScope)) {
         return res.status(403).json({ error: `API key missing required scope: ${requiredScope}` });
       }
       if (matched.schoolId !== 'ALL_CAMPUSES' && !isSchoolLicensedForPaidIntegrations(matched.schoolId)) {
@@ -9771,6 +10343,37 @@ Aspect Ratio: ${String(aspectRatio || '16:9').slice(0, 20)}`,
           error: `API endpoint not matched: ${req.method} ${req.path}`,
           code: 'API_NOT_FOUND',
         });
+      }
+      if (req.path === '/@vite/client') {
+        void vite
+          .transformRequest('/@vite/client')
+          .then((result) => {
+            if (!result?.code) {
+              return next();
+            }
+            const patched = result.code
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled in middlewareMode */'
+              )
+              .replace(
+                'setupForwardConsoleHandler(transport, forwardConsole);',
+                '/* Forward console disabled with HMR WebSocket */'
+              )
+              .replace(
+                'else throw new SendBeforeConnectError("send was called before connect");',
+                'else return;'
+              )
+              .replace(
+                'else throw new SendBeforeConnectError("invoke was called before connect");',
+                'else return;'
+              );
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            return res.send(patched);
+          })
+          .catch(() => next());
+        return;
       }
       return vite.middlewares(req, res, next);
     });

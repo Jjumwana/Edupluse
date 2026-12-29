@@ -70,8 +70,14 @@ import {
 } from '../../types/academic';
 import { IllustratedEmptyState, MemphisIllustration, TabHeroBanner } from '../MemphisIllustration';
 import { CipherBreakerGame, LogicCircuitLabGame, OrbitalSlingshotGame } from './ArcadeMiniGames';
-import { MarbleCheckers3D } from './MarbleCheckers3D';
-import { WizardChess3D } from './WizardChess3D';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
+
+const MarbleCheckers3D = lazyWithRetry(() =>
+  import('./MarbleCheckers3D').then((m) => ({ default: m.MarbleCheckers3D }))
+);
+const WizardChess3D = lazyWithRetry(() =>
+  import('./WizardChess3D').then((m) => ({ default: m.WizardChess3D }))
+);
 
 type WordTier = 'Foundation' | 'Standard' | 'Mastery';
 type GamePhase = 'TITLE_MENU' | 'PLAYING' | 'ROUND_SUMMARY';
@@ -2047,66 +2053,82 @@ export const StudyFlowAndWordLab: React.FC<
 
             {/* GAME 5: 3D STATUESQUE WIZARD CHESS */}
             {activeGame === 'wizard_chess' && (
-              <WizardChess3D
-                palette={palette}
-                muted={muted}
-                notify={notify}
-                isFullscreen={isFullscreen}
-                onToggleFullscreen={toggleFullscreen}
-                onMatchComplete={(summary) => {
-                  const diffMap: Record<typeof summary.difficulty, ArcadeDifficulty> = {
-                    APPRENTICE: 'FOUNDATION',
-                    SCHOLAR: 'STANDARD',
-                    GRANDMASTER: 'MASTERY',
-                  };
-                  void persistRoundScore(
-                    'wizard_chess',
-                    summary.score,
-                    summary.streak,
-                    diffMap[summary.difficulty],
-                    summary.moves,
-                    summary.outcome === 'WIN' ? ['SANCTUARY_CHESS'] : []
-                  );
-                  notify(
-                    summary.outcome === 'WIN'
-                      ? `Wizard Chess Victory! +${summary.score} pts synced to Campus Leaderboard.`
-                      : `Wizard Chess match recorded (${summary.score} pts).`,
-                    summary.outcome === 'WIN' ? 'success' : 'info'
-                  );
-                }}
-              />
+              <React.Suspense
+                fallback={
+                  <div className="flex h-80 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                    Loading 3D Wizard Chess engine...
+                  </div>
+                }
+              >
+                <WizardChess3D
+                  palette={palette}
+                  muted={muted}
+                  notify={notify}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={toggleFullscreen}
+                  onMatchComplete={(summary) => {
+                    const diffMap: Record<typeof summary.difficulty, ArcadeDifficulty> = {
+                      APPRENTICE: 'FOUNDATION',
+                      SCHOLAR: 'STANDARD',
+                      GRANDMASTER: 'MASTERY',
+                    };
+                    void persistRoundScore(
+                      'wizard_chess',
+                      summary.score,
+                      summary.streak,
+                      diffMap[summary.difficulty],
+                      summary.moves,
+                      summary.outcome === 'WIN' ? ['SANCTUARY_CHESS'] : []
+                    );
+                    notify(
+                      summary.outcome === 'WIN'
+                        ? `Wizard Chess Victory! +${summary.score} pts synced to Campus Leaderboard.`
+                        : `Wizard Chess match recorded (${summary.score} pts).`,
+                      summary.outcome === 'WIN' ? 'success' : 'info'
+                    );
+                  }}
+                />
+              </React.Suspense>
             )}
 
             {/* GAME 6: 3D MARBLE CHECKERS */}
             {activeGame === 'marble_checkers' && (
-              <MarbleCheckers3D
-                palette={palette}
-                muted={muted}
-                notify={notify}
-                isFullscreen={isFullscreen}
-                onToggleFullscreen={toggleFullscreen}
-                onMatchComplete={(summary) => {
-                  const diffMap: Record<typeof summary.difficulty, ArcadeDifficulty> = {
-                    APPRENTICE: 'FOUNDATION',
-                    SCHOLAR: 'STANDARD',
-                    GRANDMASTER: 'MASTERY',
-                  };
-                  void persistRoundScore(
-                    'marble_checkers',
-                    summary.score,
-                    summary.streak,
-                    diffMap[summary.difficulty],
-                    summary.moves,
-                    summary.outcome === 'WIN' ? ['CHECKERS_CROWN'] : []
-                  );
-                  notify(
-                    summary.outcome === 'WIN'
-                      ? `Marble Checkers Victory! +${summary.score} pts synced to Campus Leaderboard.`
-                      : `Marble Checkers match recorded (${summary.score} pts).`,
-                    summary.outcome === 'WIN' ? 'success' : 'info'
-                  );
-                }}
-              />
+              <React.Suspense
+                fallback={
+                  <div className="flex h-80 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                    Loading 3D Marble Checkers engine...
+                  </div>
+                }
+              >
+                <MarbleCheckers3D
+                  palette={palette}
+                  muted={muted}
+                  notify={notify}
+                  isFullscreen={isFullscreen}
+                  onToggleFullscreen={toggleFullscreen}
+                  onMatchComplete={(summary) => {
+                    const diffMap: Record<typeof summary.difficulty, ArcadeDifficulty> = {
+                      APPRENTICE: 'FOUNDATION',
+                      SCHOLAR: 'STANDARD',
+                      GRANDMASTER: 'MASTERY',
+                    };
+                    void persistRoundScore(
+                      'marble_checkers',
+                      summary.score,
+                      summary.streak,
+                      diffMap[summary.difficulty],
+                      summary.moves,
+                      summary.outcome === 'WIN' ? ['CHECKERS_CROWN'] : []
+                    );
+                    notify(
+                      summary.outcome === 'WIN'
+                        ? `Marble Checkers Victory! +${summary.score} pts synced to Campus Leaderboard.`
+                        : `Marble Checkers match recorded (${summary.score} pts).`,
+                      summary.outcome === 'WIN' ? 'success' : 'info'
+                    );
+                  }}
+                />
+              </React.Suspense>
             )}
 
             {/* GAME 7: LOGIC CIRCUIT LAB */}

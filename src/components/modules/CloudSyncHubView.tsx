@@ -13,15 +13,20 @@ import {
   RefreshCw,
   ShieldCheck,
   StickyNote,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { collection, getCountFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../../firebase-applet-config.json';
 import {
+  clearAllClientPerformanceCaches,
   db,
   FIREBASE_AUTH_CALLBACK_URI,
+  FIRESTORE_DATABASE_ID,
+  FIRESTORE_TRANSPORT_MODE,
   GOOGLE_KEEP_ENTERPRISE_NOTICE,
   GOOGLE_OAUTH_CLIENT_ID,
+  getFirestoreRuntimeInfo,
   getWorkspaceAccessToken,
   getWorkspaceSyncDiagnostics,
   probeWorkspaceSyncHealth,
@@ -143,9 +148,8 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
   );
 
   const projectId = firebaseConfig.projectId;
-  const dbId =
-    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-    'ai-studio-remixedupluseint-19204516-4afc-47e2-acd9-760fc90d3077';
+  const dbId = FIRESTORE_DATABASE_ID;
+  const fsRuntime = getFirestoreRuntimeInfo();
   const firebaseConsoleBase = `https://console.firebase.google.com/project/${projectId}`;
   const adminConsoleLinks = [
     { label: 'Admin Home', href: 'https://admin.google.com/ac/home', desc: 'Overview & domain health' },
@@ -334,6 +338,9 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
       firebase: {
         projectId,
         firestoreDatabaseId: dbId,
+        transportMode: FIRESTORE_TRANSPORT_MODE,
+        cacheMode: fsRuntime.cacheMode,
+        configHasExplicitDbId: fsRuntime.configHasExplicitDbId,
         authDomain: firebaseConfig.authDomain,
         status: fbHealth.status,
         latencyMs: fbHealth.latencyMs,
@@ -382,6 +389,8 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
       '## Firebase Firestore',
       `- Project ID: \`${projectId}\``,
       `- Database ID: \`${dbId}\``,
+      `- Transport Mode: \`${FIRESTORE_TRANSPORT_MODE}\``,
+      `- Cache Mode: \`${fsRuntime.cacheMode}\``,
       `- Status: ${fbHealth.status.toUpperCase()}${fbHealth.latencyMs !== null ? ` (${fbHealth.latencyMs} ms)` : ''}`,
       `- Verified Collections: ${verifiedCollections}/${collections.length}`,
       `- Total Counted Records: ${totalRecords}`,
@@ -462,6 +471,22 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
             className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <span>JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const { clearedKeys } = clearAllClientPerformanceCaches();
+              notify(
+                clearedKeys > 0
+                  ? `Cleared ${clearedKeys} local cache key(s). Next load will refresh live.`
+                  : 'Local performance caches are already clean.',
+                'success'
+              );
+            }}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Clear Cache</span>
           </button>
         </div>
       </header>
@@ -619,6 +644,18 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
                 </button>
               </dd>
             </div>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Transport Mode</dt>
+              <dd className="mt-0.5 truncate font-mono font-semibold text-slate-900 dark:text-slate-100">
+                {FIRESTORE_TRANSPORT_MODE}
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Cache &amp; Config Source</dt>
+              <dd className="mt-0.5 truncate font-mono font-semibold text-slate-900 dark:text-slate-100">
+                {fsRuntime.cacheMode} · {fsRuntime.configHasExplicitDbId ? 'config-file' : 'runtime-fallback'}
+              </dd>
+            </div>
           </dl>
 
           {fbHealth.status === 'error' && (
@@ -670,7 +707,7 @@ export const CloudSyncHubView: React.FC<CloudSyncHubViewProps> = ({
                     </td>
                     <td className="py-2.5 pr-3 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                       {c.status === 'loading' ? (
-                        <span className="inline-block h-3.5 w-10 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                        <span className="inline-block h-3.5 w-10 animate-pulse motion-reduce:animate-none rounded bg-slate-200 dark:bg-slate-800" />
                       ) : c.count !== null ? (
                         c.count.toLocaleString()
                       ) : (

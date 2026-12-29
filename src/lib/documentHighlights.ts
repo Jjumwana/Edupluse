@@ -5,7 +5,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { db, isFirestoreAssertionError, recoverFromFirestoreAssertion } from './firebase';
 import { createRecord, deleteRecord, updateRecord } from './firestoreService';
 import {
   DocumentHighlightColor,
@@ -161,7 +161,11 @@ export function subscribeDocumentHighlights(
         onData(cached.length > 0 && resourceId.startsWith('temp_') ? cached : remoteItems);
       }
     },
-    () => {
+    (err) => {
+      if (isFirestoreAssertionError(err)) {
+        recoverFromFirestoreAssertion(err);
+        return;
+      }
       // Fallback safely to local owner-scoped cache
       onData(loadLocalHighlights(ownerId, resourceId));
     }

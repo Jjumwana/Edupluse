@@ -114,31 +114,32 @@ export const OfflineIndicator: React.FC<{
   return (
     <div
       role="status"
-      className={`safe-bottom fixed bottom-20 left-4 z-50 flex flex-wrap items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold text-white shadow-lg lg:bottom-4 ${
+      aria-live="polite"
+      className={`safe-bottom fixed bottom-20 left-4 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-medium text-white shadow-lg lg:bottom-4 ${
         isOnline
-          ? 'border-blue-400 bg-blue-600'
-          : 'border-amber-300 bg-amber-600'
+          ? 'border-blue-500/70 bg-blue-600'
+          : 'border-amber-500/70 bg-amber-600'
       }`}
     >
       {isOnline ? (
-        <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${engineState.syncing ? 'animate-spin' : ''}`} />
+        <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${engineState.syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
       ) : (
         <WifiOff className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span>
+      <span className="min-w-0">
         {isOnline ? (
           <>
-            Connection Restored ·{' '}
-            <span className="font-mono tabular-nums">{engineState.outboxCount}</span> queued item
+            Online ·{' '}
+            <span className="font-mono font-semibold tabular-nums">{engineState.outboxCount}</span> queued item
             {engineState.outboxCount === 1 ? '' : 's'} ready to sync
           </>
         ) : (
           <>
-            Offline Mode — Cached courses, timetables &amp; notes active
+            Offline Mode · Cached courses &amp; notes active
             {hasQueued && (
               <>
                 {' '}
-                (<span className="font-mono tabular-nums">{engineState.outboxCount}</span> queued)
+                · <span className="font-mono font-semibold tabular-nums">{engineState.outboxCount}</span> queued
               </>
             )}
             {dataSaver ? ' · Data Saver' : ''}
@@ -150,7 +151,7 @@ export const OfflineIndicator: React.FC<{
           type="button"
           disabled={engineState.syncing}
           onClick={onSyncOutbox}
-          className="rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/30 disabled:opacity-50"
+          className="shrink-0 whitespace-nowrap rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-white/30 disabled:opacity-50"
         >
           {engineState.syncing ? 'Syncing...' : 'Sync Now'}
         </button>

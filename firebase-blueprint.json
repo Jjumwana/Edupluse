@@ -1880,6 +1880,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["schoolId", "schoolName", "requesterUid", "requesterName", "requesterEmail", "topic", "preferredSlot", "summary", "status", "createdAt", "updatedAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Manager-published live app release notes, build announcements, urgent security/maintenance notices, and data refresh prompts",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "notes": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 240 } },
+        "category": { "type": "string", "enum": ["BUILD_ASSET", "RELEASE_NOTICE", "SECURITY_URGENT", "DATA_REFRESH"] },
+        "severity": { "type": "string", "enum": ["INFO", "RECOMMENDED", "URGENT"] },
+        "targetRoles": { "type": "array", "maxItems": 6, "items": { "type": "string", "enum": ["ALL", "STUDENT", "TEACHER", "ADMINISTRATOR", "MANAGER", "PARENT"] } },
+        "actionMode": { "type": "string", "enum": ["RELOAD_APP", "REFRESH_DATA", "NOTICE_ONLY"] },
+        "requiresOnline": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "minSupportedVersion": { "type": "string", "maxLength": 40 },
+        "publishedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publishedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "title", "summary", "notes", "category", "severity", "targetRoles", "actionMode", "requiresOnline", "status", "publishedBy", "publishedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1967,6 +1990,7 @@
     "/businessLedgerEntries/{entryId}": { "schema": { "$ref": "#/entities/BusinessLedgerEntry" }, "description": "Founder weekly RWF business-only bookkeeping ledger" },
     "/schoolPilotPipeline/{leadId}": { "schema": { "$ref": "#/entities/SchoolPilotLead" }, "description": "7-step school pilot CRM and subscription upgrade requests" },
     "/marketTestInterviews/{interviewId}": { "schema": { "$ref": "#/entities/MarketInterviewRecord" }, "description": "5-slot market discovery customer interview records" },
-    "/campusSupportTickets/{ticketId}": { "schema": { "$ref": "#/entities/CampusSupportTicket" }, "description": "Campus administrator onboarding, staff training, and support requests" }
+    "/campusSupportTickets/{ticketId}": { "schema": { "$ref": "#/entities/CampusSupportTicket" }, "description": "Campus administrator onboarding, staff training, and support requests" },
+    "/appReleases/{releaseId}": { "schema": { "$ref": "#/entities/AppRelease" }, "description": "Manager-published live app updates, release notes, security advisories, and data refresh prompts" }
   }
 }

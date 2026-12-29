@@ -21,7 +21,9 @@ import {
 import {
   DocHeadingItem,
   renderMarkdownToSanitizedHtml,
+  sanitizeRenderedHtml,
 } from '../../../lib/hopeDriveVault';
+import { sanitizeCssUrlValue } from '../../../lib/urlSafety';
 import { getHighlightStyle } from '../../../lib/documentHighlights';
 import {
   DocumentHighlightColor,
@@ -190,13 +192,14 @@ function parseSafeBodyStyle(rawCss?: string): React.CSSProperties {
     if (colonIdx <= 0) continue;
     const prop = decl.slice(0, colonIdx).trim().toLowerCase();
     const val = decl.slice(colonIdx + 1).trim();
-    if (!val || /javascript:|vbscript:|expression\s*\(/i.test(val)) continue;
+    if (!val || /javascript:|vbscript:|expression\s*\(|@import/i.test(val)) continue;
     if (prop === 'background') {
-      result.background = val;
+      if (!/url\s*\(/i.test(val)) result.background = val;
     } else if (prop === 'background-color') {
       result.backgroundColor = val;
     } else if (prop === 'background-image') {
-      result.backgroundImage = val;
+      const safeBg = sanitizeCssUrlValue(val);
+      if (safeBg) result.backgroundImage = safeBg;
     } else if (prop === 'background-size') {
       result.backgroundSize = val;
     } else if (prop === 'background-position') {
@@ -799,7 +802,7 @@ export const WordDocPreviewer: React.FC<WordDocPreviewerProps> = ({
                       ? 'text-slate-900 [&_h1]:text-slate-950 [&_h2]:text-slate-900 [&_h3]:text-slate-900'
                       : 'text-slate-800 dark:text-slate-200 [&_h1]:text-slate-900 dark:[&_h1]:text-slate-100 [&_h2]:text-slate-900 dark:[&_h2]:text-slate-100 dark:[&_h3]:text-slate-100'
                   } ${docProseClass}`}
-                  dangerouslySetInnerHTML={{ __html: pageHtml }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeRenderedHtml(pageHtml) }}
                 />
 
                 {pageIdx === paginatedPages.length - 1 && embeddedVideos.length > 0 && (
